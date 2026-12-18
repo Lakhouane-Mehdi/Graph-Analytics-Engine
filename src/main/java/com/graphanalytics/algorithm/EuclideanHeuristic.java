@@ -1,30 +1,89 @@
 package com.graphanalytics.algorithm;
 
 import com.graphanalytics.domain.AdjacencyListGraph;
+import com.graphanalytics.domain.Edge;
+import com.graphanalytics.domain.Node;
 
+/**
+ * Straight-line distance between the nodes' "x"/"y" properties, multiplied by a scale.
+ * <p>
+ * Coordinates are layout positions, not costs, so the raw distance can be larger than the
+ * real remaining cost, which would make A* return non-optimal paths. Use
+ * {@link #admissibleFor(AdjacencyListGraph)} to get a scale that keeps the estimate a lower bound.
+ */
 public class EuclideanHeuristic implements AStarHeuristic {
+
+    private final double scale;
+
+    public EuclideanHeuristic() {
+        this(1.0);
+    }
+
+    public EuclideanHeuristic(double scale) {
+        this.scale = scale;
+    }
+
+    /**
+     * Builds a heuristic that never overestimates on this graph.
+     * <p>
+     * The scale is the smallest weight-to-length ratio over all edges. Every edge then costs at
+     * least {@code scale * its length}, and by the triangle inequality any path to the target costs
+     * at least {@code scale * the straight-line distance}, so the estimate is admissible and
+     * consistent. If any node lacks coordinates the scale is 0 and A* behaves like Dijkstra.
+     */
+    public static EuclideanHeuristic admissibleFor(AdjacencyListGraph graph) {
+        double scale = Double.POSITIVE_INFINITY;
+        for (Node node : graph.getNodes()) {
+            double[] from = coordinates(node);
+            if (from == null) {
+                return new EuclideanHeuristic(0.0);
+            }
+            for (Edge edge : graph.getEdges(node.getId())) {
+                double[] to = coordinates(edge.getTarget());
+                if (to == null) {
+                    return new EuclideanHeuristic(0.0);
+                }
+                double length = Math.hypot(from[0] - to[0], from[1] - to[1]);
+                if (length > 0) {
+                    scale = Math.min(scale, edge.getWeight() / length);
+                }
+            }
+        }
+        if (!Double.isFinite(scale) || scale < 0) {
+            scale = 0.0;
+        }
+        return new EuclideanHeuristic(scale);
+    }
+
+    public double getScale() {
+        return scale;
+    }
 
     @Override
     public double calculate(AdjacencyListGraph graph, String nodeId, String targetId) {
+        if (scale == 0.0) {
+            return 0.0;
+        }
         var nodeOpt = graph.getNode(nodeId);
         var targetOpt = graph.getNode(targetId);
-
-        if (nodeOpt.isPresent() && targetOpt.isPresent()) {
-            var node = nodeOpt.get();
-            var target = targetOpt.get();
-
-            Object nx = node.getProperty("x");
-            Object ny = node.getProperty("y");
-            Object tx = target.getProperty("x");
-            Object ty = target.getProperty("y");
-
-            if (nx instanceof Number && ny instanceof Number && tx instanceof Number && ty instanceof Number) {
-                double dx = ((Number) nx).doubleValue() - ((Number) tx).doubleValue();
-                double dy = ((Number) ny).doubleValue() - ((Number) ty).doubleValue();
-                return Math.sqrt(dx * dx + dy * dy);
-            }
+        if (nodeOpt.isEmpty() || targetOpt.isEmpty()) {
+            return 0.0;
         }
 
-        return 0.0;
+        double[] a = coordinates(nodeOpt.get());
+        double[] b = coordinates(targetOpt.get());
+        if (a == null || b == null) {
+            return 0.0;
+        }
+        return scale * Math.hypot(a[0] - b[0], a[1] - b[1]);
+    }
+
+    private static double[] coordinates(Node node) {
+        Object x = node.getProperty("x");
+        Object y = node.getProperty("y");
+        if (x instanceof Number nx && y instanceof Number ny) {
+            return new double[] { nx.doubleValue(), ny.doubleValue() };
+        }
+        return null;
     }
 }

@@ -79,6 +79,23 @@ const screenToWorld = (sx, sy) => ({
     y: (sy - camera.value.y) / camera.value.zoom
 });
 
+// Send node positions to the backend: creates nodes it doesn't know yet (isolated ones too)
+// and gives A* the x/y coordinates it uses for its estimate.
+const SYNC_BATCH = 5000;
+const syncNodes = async (list) => {
+    if (!graphId.value || list.length === 0) return;
+    try {
+        for (let i = 0; i < list.length; i += SYNC_BATCH) {
+            await axios.post(`${apiBase}/${graphId.value}/nodes`, list.slice(i, i + SYNC_BATCH).map(n => ({
+                id: n.id,
+                properties: { x: n.x, y: n.y, label: n.label }
+            })));
+        }
+    } catch (e) {
+        console.error("Failed to sync node positions", e);
+    }
+};
+
 const emitGraphUpdated = () => {
     emit('graph-updated', nodes.value, { edgeCount: edges.value.length, directed: isDirected.value });
 };
@@ -356,7 +373,10 @@ const handleMouseUp = (e) => {
     const world = screenToWorld(sx, sy);
 
     if (draggingNode.value) {
-        if (!isDragging.value) {
+        if (isDragging.value) {
+            const moved = nodes.value.find(n => n.id === draggingNode.value);
+            if (moved) syncNodes([moved]);
+        } else {
             // A click on a node (no drag): select it, or connect it to the selected one
             const clickedNode = findNodeAt(world.x, world.y);
             if (clickedNode) {
@@ -378,7 +398,9 @@ const handleMouseUp = (e) => {
 
     // Click on empty space: create a node
     if (e.type === 'mouseup' && e.button === 0 && !e.ctrlKey) {
-        nodes.value.push({ id: uuidv4(), label: nextLabel(), x: world.x, y: world.y });
+        const node = { id: uuidv4(), label: nextLabel(), x: world.x, y: world.y };
+        nodes.value.push(node);
+        syncNodes([node]);
         selectedNodeId.value = null;
         clearResult();
         emitGraphUpdated();
@@ -599,10 +621,20 @@ const forceLayout = (serverNodes, serverEdges) => {
 
     return serverNodes.map((node, i) => ({
         id: node.id,
-        label: node.id.length <= 5 ? node.id : node.id.substring(0, 4),
+        label: labelFor(node),
         x: pos[i].x,
         y: pos[i].y
     }));
+};
+
+const shortLabel = (id) => (id.length <= 5 ? id : id.substring(0, 4));
+
+// Prefer the label the canvas saved; fall back to a short form of the id
+const labelFor = (node) => (typeof node.properties?.label === 'string' && node.properties.label) || shortLabel(node.id);
+
+const savedPosition = (node) => {
+    const x = node.properties?.x, y = node.properties?.y;
+    return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 };
 
 // Fit all nodes in view with some padding
@@ -666,7 +698,14 @@ const fetchGraphData = async () => {
         fetchAllPages('edges')
     ]);
     edges.value = toCanvasEdges(serverEdges);
-    nodes.value = forceLayout(serverNodes, edges.value);
+
+    // A saved graph keeps its own layout; otherwise lay it out and tell the backend the positions
+    if (serverNodes.length > 0 && serverNodes.every(savedPosition)) {
+        nodes.value = serverNodes.map(n => ({ id: n.id, label: labelFor(n), ...savedPosition(n) }));
+    } else {
+        nodes.value = forceLayout(serverNodes, edges.value);
+        await syncNodes(nodes.value);
+    }
 };
 
 const afterGraphLoaded = () => {

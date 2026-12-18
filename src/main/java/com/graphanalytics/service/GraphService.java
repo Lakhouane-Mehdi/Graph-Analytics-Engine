@@ -69,6 +69,29 @@ public class GraphService {
         }
     }
 
+    /**
+     * Adds nodes that don't exist yet and merges the given properties (e.g. "x"/"y") into each node.
+     * Validates the whole batch before changing anything.
+     */
+    public void upsertNodes(String graphId, List<NodeDto> nodes) {
+        AdjacencyListGraph graph = getGraphOrThrow(graphId);
+
+        for (NodeDto dto : nodes) {
+            if (dto == null || dto.getId() == null || dto.getId().isBlank()) {
+                throw new IllegalArgumentException("Every node needs a non-empty id.");
+            }
+        }
+
+        for (NodeDto dto : nodes) {
+            graph.addNode(new Node(dto.getId())); // no-op if it already exists
+            Node node = graph.getNode(dto.getId())
+                    .orElseThrow(() -> new IllegalStateException("Node vanished: " + dto.getId()));
+            if (dto.getProperties() != null) {
+                node.getProperties().putAll(dto.getProperties());
+            }
+        }
+    }
+
     public AdjacencyListGraph getGraph(String id) {
         return graphs.get(id);
     }
@@ -103,7 +126,7 @@ public class GraphService {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         GraphValidator.validateNotEmpty(graph);
         GraphValidator.validateNoNegativeWeights(graph);
-        AStarAlgorithm algo = new AStarAlgorithm(sourceId, targetId, new EuclideanHeuristic());
+        AStarAlgorithm algo = new AStarAlgorithm(sourceId, targetId, EuclideanHeuristic.admissibleFor(graph));
         return algo.execute(graph);
     }
 
@@ -160,6 +183,27 @@ public class GraphService {
                 .skip((long) page * size)
                 .limit(size)
                 .toList();
+    }
+
+    public static class NodeDto {
+        private String id;
+        private Map<String, Object> properties;
+
+        public String getId() {
+            return id;
+        }
+
+        public void setId(String id) {
+            this.id = id;
+        }
+
+        public Map<String, Object> getProperties() {
+            return properties;
+        }
+
+        public void setProperties(Map<String, Object> properties) {
+            this.properties = properties;
+        }
     }
 
     public static class EdgeDto {

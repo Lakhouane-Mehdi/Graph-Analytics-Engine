@@ -66,6 +66,20 @@ public class GraphController {
         return ResponseEntity.ok().build();
     }
 
+    @Operation(summary = "Add nodes or update their properties",
+            description = "Creates nodes that don't exist (including isolated ones) and merges the given properties, "
+                    + "such as the x/y coordinates A* uses for its estimate.")
+    @ApiResponse(responseCode = "200", description = "Nodes added or updated")
+    @Tag(name = "Graph Management")
+    @PostMapping("/{id}/nodes")
+    public ResponseEntity<Void> upsertNodes(@PathVariable String id, @RequestBody List<GraphService.NodeDto> nodes) {
+        if (nodes.size() > 10000) {
+            throw new IllegalArgumentException("At most 10000 nodes per request.");
+        }
+        graphService.upsertNodes(id, nodes);
+        return ResponseEntity.ok().build();
+    }
+
     @Operation(summary = "Get paginated nodes of a graph")
     @Tag(name = "Graph Management")
     @GetMapping("/{id}/nodes")

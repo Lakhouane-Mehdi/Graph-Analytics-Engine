@@ -96,6 +96,61 @@ class AlgorithmTests {
     }
 
     @Test
+    void testAStarStaysOptimalWhenCoordinatesDontMatchWeights() {
+        // B is drawn far away but is cheap to reach; the direct edge A-C is short on screen but expensive.
+        // An unscaled straight-line estimate would overestimate at B and return A-C (cost 5).
+        AdjacencyListGraph graph = new AdjacencyListGraph(false);
+        Node a = new Node("A"); a.addProperty("x", 0.0); a.addProperty("y", 0.0);
+        Node b = new Node("B"); b.addProperty("x", 0.0); b.addProperty("y", 100.0);
+        Node c = new Node("C"); c.addProperty("x", 10.0); c.addProperty("y", 0.0);
+        graph.addNode(a);
+        graph.addNode(b);
+        graph.addNode(c);
+        graph.addUndirectedEdge("A", "C", 5.0);
+        graph.addUndirectedEdge("A", "B", 1.0);
+        graph.addUndirectedEdge("B", "C", 1.0);
+
+        EuclideanHeuristic heuristic = EuclideanHeuristic.admissibleFor(graph);
+        PathResult result = new AStarAlgorithm("A", "C", heuristic).execute(graph);
+
+        assertEquals(2.0, result.getTotalCost(), 0.001);
+        assertIterableEquals(List.of("A", "B", "C"), result.getPathNodeIds());
+        // The estimate from every node must not exceed its true remaining cost
+        assertTrue(heuristic.calculate(graph, "A", "C") <= 2.0 + 1e-9);
+        assertTrue(heuristic.calculate(graph, "B", "C") <= 1.0 + 1e-9);
+    }
+
+    @Test
+    void testAdmissibleHeuristicUsesExactScaleForDistanceWeights() {
+        // Weights equal to length / 10, as the canvas creates them: scale should be 0.1
+        AdjacencyListGraph graph = new AdjacencyListGraph(false);
+        Node a = new Node("A"); a.addProperty("x", 0); a.addProperty("y", 0);
+        Node b = new Node("B"); b.addProperty("x", 30); b.addProperty("y", 40);
+        graph.addNode(a);
+        graph.addNode(b);
+        graph.addUndirectedEdge("A", "B", 5.0);
+
+        EuclideanHeuristic heuristic = EuclideanHeuristic.admissibleFor(graph);
+
+        assertEquals(0.1, heuristic.getScale(), 1e-9);
+        assertEquals(5.0, heuristic.calculate(graph, "A", "B"), 1e-9);
+    }
+
+    @Test
+    void testAdmissibleHeuristicFallsBackToZeroWithoutCoordinates() {
+        AdjacencyListGraph graph = new AdjacencyListGraph(false);
+        graph.addNode(new Node("A"));
+        graph.addNode(new Node("B"));
+        graph.addUndirectedEdge("A", "B", 2.0);
+
+        EuclideanHeuristic heuristic = EuclideanHeuristic.admissibleFor(graph);
+
+        assertEquals(0.0, heuristic.getScale());
+        PathResult result = new AStarAlgorithm("A", "B", heuristic).execute(graph);
+        assertEquals(2.0, result.getTotalCost(), 0.001);
+    }
+
+    @Test
     void testBfs() {
         AdjacencyListGraph graph = new AdjacencyListGraph(false);
         graph.addNode(new Node("A"));

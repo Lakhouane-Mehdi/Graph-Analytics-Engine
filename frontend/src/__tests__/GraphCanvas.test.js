@@ -1,0 +1,99 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mount, flushPromises } from '@vue/test-utils';
+import axios from 'axios';
+import GraphCanvas from '../components/GraphCanvas.vue';
+
+vi.mock('axios', () => ({
+    default: {
+        post: vi.fn(),
+        get: vi.fn(),
+    }
+}));
+
+// Backend shapes: nodes carry a properties map; edges nest source/target nodes
+let serverNodes;
+const serverEdges = [{ source: { id: 'A' }, target: { id: 'B' }, weight: 2 }];
+
+const nodeSyncCalls = () => axios.post.mock.calls.filter(([url]) => url.endsWith('/nodes'));
+
+describe('GraphCanvas', () => {
+    beforeEach(() => {
+        serverNodes = [{ id: 'A', properties: {} }, { id: 'B', properties: {} }];
+        axios.post.mockReset();
+        axios.get.mockReset();
+        axios.post.mockImplementation(async (url) =>
+            url.includes('/seed/random') || url.endsWith('/load') ? { data: { id: 'g1' } } : { data: {} });
+        axios.get.mockImplementation(async (url) =>
+            ({ data: url.endsWith('/nodes') ? serverNodes : serverEdges }));
+
+        // jsdom has no canvas or animation frames
+        vi.stubGlobal('requestAnimationFrame', vi.fn());
+        vi.stubGlobal('cancelAnimationFrame', vi.fn());
+        vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('sends laid-out node positions to the backend after seeding', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+
+        const calls = nodeSyncCalls();
+        expect(calls).toHaveLength(1);
+        expect(calls[0][0]).toContain('/g1/nodes');
+        const payload = calls[0][1];
+        expect(payload.map(n => n.id)).toEqual(['A', 'B']);
+        for (const n of payload) {
+            expect(Number.isFinite(n.properties.x)).toBe(true);
+            expect(Number.isFinite(n.properties.y)).toBe(true);
+        }
+        wrapper.unmount();
+    });
+
+    it('reads edges from nested source/target ids', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+
+        const [, meta] = wrapper.emitted('graph-updated').at(-1);
+        expect(meta.edgeCount).toBe(1);
+        wrapper.unmount();
+    });
+
+    it('keeps saved positions when loading a graph and does not re-sync them', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+        axios.post.mockClear();
+
+        serverNodes = [
+            { id: 'A', properties: { x: 10, y: 20, label: 'N7' } },
+            { id: 'b1c2d3e4-uuid', properties: { x: 30, y: 40 } }
+        ];
+        await wrapper.vm.loadGraphId('g2');
+        await flushPromises();
+
+        const [nodes] = wrapper.emitted('graph-updated').at(-1);
+        expect(nodes.map(n => [n.label, n.x, n.y])).toEqual([['N7', 10, 20], ['b1c2', 30, 40]]);
+        expect(nodeSyncCalls()).toHaveLength(0);
+        wrapper.unmount();
+    });
+
+    it('creates a node on the backend when the canvas is clicked', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+        axios.post.mockClear();
+
+        const canvas = wrapper.find('canvas');
+        canvas.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+        await canvas.trigger('mouseup', { button: 0, clientX: 5, clientY: 5 });
+        await flushPromises();
+
+        const calls = nodeSyncCalls();
+        expect(calls).toHaveLength(1);
+        expect(calls[0][1]).toHaveLength(1);
+        expect(calls[0][1][0].properties).toEqual({ x: expect.any(Number), y: expect.any(Number), label: 'N0' });
+        wrapper.unmount();
+    });
+});
