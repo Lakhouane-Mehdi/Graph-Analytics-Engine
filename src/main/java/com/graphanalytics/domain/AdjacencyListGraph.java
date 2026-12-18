@@ -173,7 +173,11 @@ public class AdjacencyListGraph implements Graph {
     public long getEdgeCount() {
         lock.readLock().lock();
         try {
-            return adjacencyList.values().stream().mapToLong(List::size).sum();
+            long total = 0;
+            for (List<Edge> edges : adjacencyList.values()) {
+                total += edges.size();
+            }
+            return total;
         } finally {
             lock.readLock().unlock();
         }

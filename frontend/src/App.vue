@@ -1,23 +1,74 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import axios from 'axios';
 import GraphCanvas from './components/GraphCanvas.vue';
 
 const graphCanvasRef = ref(null);
-const currentAlgo = ref('dijkstra');
 
-// State elevated from Canvas for UI Controls
+// ---------- Algorithm selection ----------
+
+const GROUPS = [
+    { id: 'path', label: 'Shortest path' },
+    { id: 'traversal', label: 'Traversal' },
+    { id: 'pagerank', label: 'PageRank' },
+    { id: 'communities', label: 'Communities' },
+    { id: 'centrality', label: 'Centrality' },
+];
+
+const VARIANTS = {
+    path: [['dijkstra', 'Dijkstra'], ['astar', 'A*']],
+    traversal: [['bfs', 'BFS'], ['dfs', 'DFS']],
+    centrality: [['closeness', 'Closeness'], ['betweenness', 'Betweenness']],
+};
+
+const ALGO_NAMES = {
+    dijkstra: 'Dijkstra', astar: 'A*', bfs: 'BFS', dfs: 'DFS', pagerank: 'PageRank',
+    louvain: 'Louvain', closeness: 'Closeness', betweenness: 'Betweenness',
+};
+
+const group = ref('path');
+const variant = ref({ path: 'dijkstra', traversal: 'bfs', centrality: 'closeness' });
+
+const currentAlgo = computed(() => {
+    if (group.value === 'pagerank') return 'pagerank';
+    if (group.value === 'communities') return 'louvain';
+    return variant.value[group.value];
+});
+
+const needsSource = computed(() => ['path', 'traversal'].includes(group.value));
+const needsTarget = computed(() => group.value === 'path');
+
+// Parameters the backend accepts
+const dampingFactor = ref(0.85);
+const maxIterations = ref(100);
+const weighted = ref(false);
+
+// ---------- Graph state (reported by the canvas) ----------
+
 const availableNodes = ref([]);
+const edgeCount = ref(0);
+const isDirected = ref(false);
 const sourceNodeId = ref('');
 const targetNodeId = ref('');
 
-// State for Results Panel
+const graphStats = computed(() =>
+    `${availableNodes.value.length} nodes · ${edgeCount.value} edges · ${isDirected.value ? 'directed' : 'undirected'}`);
+
+const labelOf = (id) => availableNodes.value.find(n => n.id === id)?.label || String(id).substring(0, 6);
+
+// ---------- Results ----------
+
 const lastExecutionTime = ref(null);
+const lastAlgo = ref(null);
 const lastAlgoResult = ref(null);
 const lastDistance = ref(null);
+const lastSteps = ref([]);
+const lastCommunities = ref([]);
 const algoError = ref(null);
+const showAllScores = ref(false);
 
-// Loading & modal state
+// ---------- Loading & modal ----------
+
 const isLoading = ref(false);
 const showModal = ref(false);
 const modalTitle = ref('');
@@ -48,74 +99,93 @@ const cancelModal = () => {
     modalResolve.value = null;
 };
 
-const handleClear = () => {
-    if (graphCanvasRef.value) {
-        graphCanvasRef.value.clearGraph();
-        resetResults();
-    }
-}
-
-const handleRun = () => {
-    if (graphCanvasRef.value) {
-        graphCanvasRef.value.runAlgorithm(currentAlgo.value, sourceNodeId.value, targetNodeId.value);
-    }
-}
-
-const handleSeed = () => {
-    if (graphCanvasRef.value) {
-        graphCanvasRef.value.seedRandomGraph();
-        resetResults();
-    }
-}
-
-const handleResetView = () => {
-    if (graphCanvasRef.value) {
-        graphCanvasRef.value.resetView();
-    }
-}
-
-// Emitted from GraphCanvas when data changes
-const onGraphUpdated = (nodes) => {
-    availableNodes.value = nodes;
-    if (nodes.length > 0) {
-        if (!sourceNodeId.value) sourceNodeId.value = nodes[0].id;
-        if (!targetNodeId.value) targetNodeId.value = nodes[Math.min(1, nodes.length - 1)].id;
-    }
-}
-
-const onAlgorithmComplete = (payload) => {
-    if (payload.error) {
-        algoError.value = payload.error;
-        lastExecutionTime.value = null;
-        lastAlgoResult.value = null;
-        lastDistance.value = null;
-        return;
-    }
-    algoError.value = null;
-    lastExecutionTime.value = payload.time;
-    lastAlgoResult.value = payload.result;
-
-    if (payload.algo === 'dijkstra' || payload.algo === 'astar') {
-        lastDistance.value = payload.result?.totalCost ?? null;
-    } else {
-        lastDistance.value = null;
-    }
-}
-
-const onLoading = (loading) => {
-    isLoading.value = loading;
-}
+// ---------- Actions ----------
 
 const resetResults = () => {
     lastExecutionTime.value = null;
+    lastAlgo.value = null;
     lastAlgoResult.value = null;
     lastDistance.value = null;
+    lastSteps.value = [];
+    lastCommunities.value = [];
     algoError.value = null;
-}
+    showAllScores.value = false;
+};
+
+// A result drawn for one algorithm makes no sense once another is picked
+watch(currentAlgo, () => {
+    resetResults();
+    graphCanvasRef.value?.clearResult?.();
+});
+
+const handleRun = () => {
+    graphCanvasRef.value?.runAlgorithm(currentAlgo.value, sourceNodeId.value, targetNodeId.value, {
+        dampingFactor: dampingFactor.value,
+        maxIterations: maxIterations.value,
+        weighted: weighted.value,
+    });
+};
+
+const handleClear = () => {
+    graphCanvasRef.value?.clearGraph();
+    resetResults();
+};
+
+const handleSeed = () => {
+    graphCanvasRef.value?.seedRandomGraph();
+    resetResults();
+};
+
+// Emitted from GraphCanvas when its nodes or edges change
+const onGraphUpdated = (nodes, meta = {}) => {
+    availableNodes.value = nodes;
+    edgeCount.value = meta.edgeCount ?? edgeCount.value;
+    isDirected.value = meta.directed ?? isDirected.value;
+
+    // Drop a selection that no longer exists (e.g. after loading another graph)
+    const ids = new Set(nodes.map(n => n.id));
+    if (!ids.has(sourceNodeId.value)) sourceNodeId.value = nodes[0]?.id ?? '';
+    if (!ids.has(targetNodeId.value)) targetNodeId.value = nodes[Math.min(1, nodes.length - 1)]?.id ?? '';
+};
+
+const onAlgorithmComplete = (payload) => {
+    resetResults();
+    if (payload.error) {
+        algoError.value = payload.error;
+        return;
+    }
+    lastAlgo.value = payload.algo;
+    lastExecutionTime.value = payload.time;
+    lastAlgoResult.value = payload.result;
+    lastSteps.value = payload.steps || [];
+    lastCommunities.value = payload.communities || [];
+
+    if (payload.algo === 'dijkstra' || payload.algo === 'astar') {
+        // Jackson sends an unreachable target's cost (+Infinity) as the string "Infinity",
+        // so coerce it and treat anything non-finite as "no path".
+        const cost = payload.result?.totalCost;
+        if (cost !== undefined && cost !== null) {
+            const n = Number(cost);
+            lastDistance.value = Number.isFinite(n) ? n : Infinity;
+        }
+    }
+};
+
+const onLoading = (loading) => {
+    isLoading.value = loading;
+};
+
+const resultKind = computed(() => {
+    const a = lastAlgo.value;
+    if (a === 'dijkstra' || a === 'astar') return 'path';
+    if (a === 'bfs' || a === 'dfs') return 'traversal';
+    if (a === 'louvain') return 'communities';
+    if (a) return 'scores';
+    return null;
+});
 
 const sortedAlgoResult = computed(() => {
     if (!lastAlgoResult.value) return [];
-
     return Object.entries(lastAlgoResult.value).sort((a, b) => {
         const valA = parseFloat(a[1]);
         const valB = parseFloat(b[1]);
@@ -125,13 +195,32 @@ const sortedAlgoResult = computed(() => {
     });
 });
 
-// Persistence
+const visibleScores = computed(() => showAllScores.value ? sortedAlgoResult.value : sortedAlgoResult.value.slice(0, 10));
+
+const formatScore = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return String(v);
+    return Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(4);
+};
+
+// Running total for each step of the path
+const routeRows = computed(() => {
+    let total = 0;
+    return lastSteps.value.map((s, i) => {
+        if (i === 0 || s.weight == null) return { id: s.id, detail: i === 0 ? 'start' : '' };
+        total += s.weight;
+        return { id: s.id, detail: `+${s.weight.toFixed(1)} = ${total.toFixed(1)}` };
+    });
+});
+
+// ---------- Persistence ----------
+
 const apiBase = import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/graphs';
 
 const handleSave = async () => {
     if (!graphCanvasRef.value?.graphId) return;
 
-    const title = await openModal('Save Graph', 'Enter a filename (e.g., network1)', 'network1');
+    const title = await openModal('Save graph', 'File name, e.g. network1', 'network1');
     if (!title) return;
 
     isLoading.value = true;
@@ -144,12 +233,12 @@ const handleSave = async () => {
     } finally {
         isLoading.value = false;
     }
-}
+};
 
 const handleLoad = async () => {
     if (!graphCanvasRef.value) return;
 
-    const title = await openModal('Load Graph', 'Enter the filename to load (e.g., network1)', 'network1');
+    const title = await openModal('Load graph', 'File name to load, e.g. network1', 'network1');
     if (!title) return;
 
     isLoading.value = true;
@@ -163,461 +252,609 @@ const handleLoad = async () => {
     } finally {
         isLoading.value = false;
     }
-}
+};
 </script>
 
 <template>
-  <div class="app-container">
-    <!-- Loading overlay -->
-    <Transition name="fade">
-      <div v-if="isLoading" class="loading-overlay">
-        <div class="spinner"></div>
-        <p>Processing...</p>
-      </div>
-    </Transition>
-
+  <div class="app">
     <!-- Modal -->
     <Transition name="fade">
       <div v-if="showModal" class="modal-overlay" @click.self="cancelModal">
-        <div class="modal glass-panel">
+        <div class="modal panel" role="dialog" aria-modal="true" :aria-label="modalTitle">
           <h3>{{ modalTitle }}</h3>
           <input
             v-model="modalInput"
             :placeholder="modalPlaceholder"
-            class="modal-input"
+            :aria-label="modalTitle"
+            class="field"
             @keyup.enter="confirmModal"
-            ref="modalInputRef"
+            @keyup.esc="cancelModal"
             autofocus
           />
           <div class="modal-actions">
-            <button class="secondary-btn" @click="cancelModal">Cancel</button>
-            <button class="run-btn" @click="confirmModal" :disabled="!modalInput.trim()">Confirm</button>
+            <button class="btn" @click="cancelModal">Cancel</button>
+            <button class="btn btn-primary" @click="confirmModal" :disabled="!modalInput.trim()">Confirm</button>
           </div>
         </div>
       </div>
     </Transition>
 
-    <header class="topbar glass-panel">
-      <div>
-        <h1>Graph Analytics Engine</h1>
-        <p>Interactive Visualization Layer</p>
+    <!-- Top bar -->
+    <header class="topbar panel">
+      <div class="brand">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#5B8CFF" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.3 7.2 10.6 16M16.7 7.2 13.4 16M7.5 6h9"/></svg>
+        <h1>Graph Analytics</h1>
+        <p class="stats">{{ graphStats }}</p>
       </div>
-      <div class="author-credits">
-        Made by <strong>Mehdi Lakhouane</strong>
+
+      <div class="tabs" role="tablist" aria-label="Algorithm">
+        <button
+          v-for="g in GROUPS"
+          :key="g.id"
+          role="tab"
+          :aria-selected="group === g.id"
+          :class="['tab', { active: group === g.id }]"
+          @click="group = g.id"
+        >{{ g.label }}</button>
+      </div>
+
+      <div class="toolbar">
+        <button class="icon-btn" aria-label="Generate random graph" title="Generate random graph" :disabled="isLoading" @click="handleSeed">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+        </button>
+        <button class="icon-btn" aria-label="Save graph" title="Save graph" :disabled="isLoading" @click="handleSave">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+        </button>
+        <button class="icon-btn" aria-label="Load graph" title="Load graph" :disabled="isLoading" @click="handleLoad">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></svg>
+        </button>
+        <button class="icon-btn danger" aria-label="Clear canvas" title="Clear canvas" :disabled="isLoading" @click="handleClear">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+        </button>
+        <span class="divider" aria-hidden="true"></span>
+        <span class="credit">Made by <strong>Mehdi Lakhouane</strong></span>
+        <span class="divider" aria-hidden="true"></span>
+        <button class="btn btn-primary run-btn" :disabled="isLoading" @click="handleRun">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
+          {{ isLoading ? 'Running…' : 'Run' }}
+        </button>
       </div>
     </header>
 
-    <div class="main-content">
-      <!-- LEFT COLUMN: CONTROLS -->
-      <aside class="sidebar-left glass-panel">
-        <h2>Controls</h2>
+    <div class="workspace">
+      <!-- Parameters -->
+      <aside class="panel side params" aria-label="Parameters">
+        <h2 class="eyebrow">Parameters</h2>
 
-        <div class="control-group">
-          <label>Algorithm Selection</label>
-          <select v-model="currentAlgo">
-            <option value="dijkstra">Dijkstra (Shortest Path)</option>
-            <option value="astar">A* (Heuristic Shortest Path)</option>
-            <option value="bfs">Breadth-First Search</option>
-            <option value="dfs">Depth-First Search</option>
-            <option value="pagerank">PageRank</option>
-            <option value="louvain">Louvain Community Detection</option>
-            <option value="closeness">Closeness Centrality</option>
-            <option value="betweenness">Betweenness Centrality</option>
+        <div v-if="VARIANTS[group]" class="segmented" role="radiogroup" :aria-label="`${GROUPS.find(g => g.id === group).label} algorithm`">
+          <button
+            v-for="[id, label] in VARIANTS[group]"
+            :key="id"
+            role="radio"
+            :aria-checked="variant[group] === id"
+            :class="['seg', { active: variant[group] === id }]"
+            @click="variant[group] = id"
+          >{{ label }}</button>
+        </div>
+
+        <label v-if="needsSource" class="control">
+          <span>Source node</span>
+          <select v-model="sourceNodeId" class="field">
+            <option v-for="n in availableNodes" :key="n.id" :value="n.id">{{ n.label }}</option>
           </select>
-        </div>
+        </label>
 
-        <div class="control-group" v-if="['dijkstra', 'astar', 'bfs', 'dfs'].includes(currentAlgo)">
-          <label>Source Node</label>
-          <select v-model="sourceNodeId">
-             <option v-for="n in availableNodes" :key="n.id" :value="n.id">{{ n.label }}</option>
+        <label v-if="needsTarget" class="control">
+          <span>Target node</span>
+          <select v-model="targetNodeId" class="field">
+            <option v-for="n in availableNodes" :key="n.id" :value="n.id">{{ n.label }}</option>
           </select>
-        </div>
+        </label>
 
-        <div class="control-group" v-if="['dijkstra', 'astar'].includes(currentAlgo)">
-          <label>Target Node</label>
-          <select v-model="targetNodeId">
-             <option v-for="n in availableNodes" :key="n.id" :value="n.id">{{ n.label }}</option>
-          </select>
-        </div>
+        <template v-if="group === 'pagerank'">
+          <label class="control">
+            <span class="control-row">Damping factor <span class="mono">{{ Number(dampingFactor).toFixed(2) }}</span></span>
+            <input v-model.number="dampingFactor" type="range" min="0" max="1" step="0.05" />
+          </label>
+          <label class="control">
+            <span>Max iterations</span>
+            <input v-model.number="maxIterations" type="number" min="1" max="10000" class="field" />
+          </label>
+        </template>
 
-        <div class="actions">
-          <button @click="handleRun" class="run-btn" :disabled="isLoading">
-            {{ isLoading ? 'Running...' : 'Run Algorithm' }}
-          </button>
-          <button @click="handleSeed" class="seed-btn" :disabled="isLoading">Generate Random Graph</button>
-          <button @click="handleResetView" class="secondary-btn">Reset View</button>
-          <button @click="handleClear" class="clear-btn" :disabled="isLoading">Clear Canvas</button>
-        </div>
+        <label v-if="currentAlgo === 'betweenness'" class="check">
+          <input v-model="weighted" type="checkbox" />
+          <span>Use edge weights</span>
+        </label>
 
-        <div class="api-actions">
-           <button @click="handleSave" class="secondary-btn" :disabled="isLoading">Save Graph</button>
-           <button @click="handleLoad" class="secondary-btn" :disabled="isLoading">Load Graph</button>
-        </div>
+        <p class="note">
+          <template v-if="group === 'path'">The path and its edge weights are highlighted on the graph.</template>
+          <template v-else-if="group === 'traversal'">Visited nodes light up; earlier visits are brighter.</template>
+          <template v-else-if="group === 'communities'">Each colour on the graph is one community.</template>
+          <template v-else>Node size and brightness show each node's score.</template>
+        </p>
       </aside>
 
-      <!-- CENTER COLUMN: CANVAS -->
+      <!-- Graph canvas -->
       <main class="canvas-area">
+        <div v-if="isLoading" class="loading-bar" role="progressbar" aria-label="Working"></div>
         <GraphCanvas
           ref="graphCanvasRef"
+          :source-id="sourceNodeId"
+          :target-id="targetNodeId"
+          :show-source="needsSource"
+          :show-target="needsTarget"
           @graph-updated="onGraphUpdated"
           @algorithm-complete="onAlgorithmComplete"
           @loading="onLoading"
         />
       </main>
 
-      <!-- RIGHT COLUMN: RESULTS -->
-      <aside class="sidebar-right glass-panel">
-        <h2>Results Panel</h2>
-
-        <!-- Error state -->
-        <div v-if="algoError" class="error-state">
-          <p>{{ algoError }}</p>
+      <!-- Results -->
+      <aside class="panel side results" aria-label="Results" aria-live="polite">
+        <div class="results-head">
+          <h2 class="eyebrow">Results</h2>
+          <span v-if="lastExecutionTime !== null" class="mono muted">{{ ALGO_NAMES[lastAlgo] }} · {{ lastExecutionTime }} ms</span>
         </div>
 
-        <div v-else-if="lastExecutionTime === null" class="empty-state">
-           <p>Run an algorithm to see metrics here.</p>
-        </div>
-        <div v-else class="results-content">
-            <div class="metric-box">
-                <span class="metric-label">Execution Time</span>
-                <span class="metric-value highlight">{{ lastExecutionTime }} ms</span>
-            </div>
+        <div v-if="algoError" class="error-state">{{ algoError }}</div>
 
-            <div v-if="lastDistance !== null" class="metric-box">
-                <span class="metric-label">Total Path Cost</span>
-                <span class="metric-value highlight">{{ lastDistance.toFixed(2) }}</span>
-            </div>
+        <p v-else-if="lastExecutionTime === null" class="empty-state">Pick an algorithm and press Run to see results here.</p>
 
-            <!-- Path Visualization -->
-            <div v-if="['dijkstra', 'astar'].includes(currentAlgo) && lastAlgoResult?.pathNodeIds" class="path-results">
-                <h3>Optimal Path</h3>
-                <div class="path-sequence">
-                    <span v-for="(node, idx) in lastAlgoResult.pathNodeIds" :key="idx" class="path-node">
-                        {{ availableNodes.find(n => n.id === node)?.label || 'Node' }}
-                        <span v-if="idx < lastAlgoResult.pathNodeIds.length - 1" class="path-arrow">&rarr;</span>
-                    </span>
-                </div>
+        <!-- Shortest path -->
+        <template v-else-if="resultKind === 'path'">
+          <div class="tiles">
+            <div class="tile">
+              <p class="tile-label">Total cost</p>
+              <p class="tile-value accent-path">{{ Number.isFinite(lastDistance) ? lastDistance.toFixed(2) : 'Unreachable' }}</p>
             </div>
+            <div class="tile">
+              <p class="tile-label">Hops</p>
+              <p class="tile-value">{{ Math.max(0, (lastAlgoResult?.pathNodeIds?.length || 0) - 1) }}</p>
+            </div>
+          </div>
+          <p v-if="!lastAlgoResult?.pathNodeIds?.length" class="no-path">No path exists between the selected nodes.</p>
+          <ol v-else class="route">
+            <li v-for="(row, idx) in routeRows" :key="idx">
+              <span class="dot" aria-hidden="true"></span>
+              <span class="route-node">{{ labelOf(row.id) }}</span>
+              <span class="mono muted">{{ row.detail }}</span>
+            </li>
+          </ol>
+        </template>
 
-            <!-- Map Visualizations (PageRank, Louvain, Centrality) -->
-            <div v-if="['pagerank', 'louvain', 'closeness', 'betweenness'].includes(currentAlgo) && lastAlgoResult" class="map-results">
-                <h3>Network Metrics</h3>
-                <div class="metric-scrollbox">
-                   <div v-for="[key, val] in sortedAlgoResult" :key="key" class="metric-row">
-                      <span class="node-id">{{ availableNodes.find(n => n.id === key)?.label || key.substring(0,6) }}</span>
-                      <span class="node-val">{{ typeof val === 'number' ? val.toFixed(4) : val }}</span>
-                   </div>
-                </div>
+        <!-- Traversal -->
+        <template v-else-if="resultKind === 'traversal'">
+          <div class="tiles">
+            <div class="tile">
+              <p class="tile-label">Visited</p>
+              <p class="tile-value">{{ lastAlgoResult.length }}</p>
             </div>
+            <div class="tile">
+              <p class="tile-label">Unreached</p>
+              <p class="tile-value">{{ Math.max(0, availableNodes.length - lastAlgoResult.length) }}</p>
+            </div>
+          </div>
+          <h3 class="sub">Visit order</h3>
+          <ol class="chips">
+            <li v-for="(id, idx) in lastAlgoResult.slice(0, 40)" :key="idx" class="chip">
+              <span class="muted">{{ idx + 1 }}</span> {{ labelOf(id) }}
+            </li>
+            <li v-if="lastAlgoResult.length > 40" class="chip muted">+{{ lastAlgoResult.length - 40 }} more</li>
+          </ol>
+        </template>
 
-             <!-- Traversal Visualizations (BFS, DFS) -->
-            <div v-if="['bfs', 'dfs'].includes(currentAlgo) && lastAlgoResult" class="path-results">
-                <h3>Traversal Order (First 20)</h3>
-                <div class="path-sequence">
-                    <span v-for="(node, idx) in lastAlgoResult.slice(0, 20)" :key="idx" class="path-node">
-                        {{ availableNodes.find(n => n.id === node)?.label || 'Node' }}
-                        <span v-if="idx < Math.min(lastAlgoResult.length, 20) - 1" class="path-arrow">&rarr;</span>
-                    </span>
-                    <span v-if="lastAlgoResult.length > 20" class="path-node">... ({{ lastAlgoResult.length - 20 }} more)</span>
-                </div>
+        <!-- Communities -->
+        <ul v-else-if="resultKind === 'communities'" class="communities">
+          <li v-for="(c, idx) in lastCommunities" :key="c.id" class="tile community">
+            <div class="community-head">
+              <span class="swatch" :style="{ background: c.color }" aria-hidden="true"></span>
+              <span class="community-name">Community {{ idx + 1 }}</span>
+              <span class="mono muted">{{ c.members.length }} nodes</span>
             </div>
-        </div>
+            <p class="members">{{ c.members.map(labelOf).join('  ') }}</p>
+          </li>
+        </ul>
+
+        <!-- Scores (PageRank, centrality) -->
+        <template v-else-if="resultKind === 'scores'">
+          <table class="rank">
+            <thead>
+              <tr>
+                <th scope="col" style="width: 16%">#</th>
+                <th scope="col" style="width: 34%">Node</th>
+                <th scope="col" style="width: 50%" class="num">Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="([key, val], idx) in visibleScores" :key="key">
+                <td class="mono muted">{{ idx + 1 }}</td>
+                <th scope="row" class="mono">{{ labelOf(key) }}</th>
+                <td class="mono num score">{{ formatScore(val) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <button v-if="sortedAlgoResult.length > 10" class="link-btn" @click="showAllScores = !showAllScores">
+            {{ showAllScores ? 'Show top 10' : `Show all ${sortedAlgoResult.length} nodes` }}
+          </button>
+        </template>
       </aside>
     </div>
   </div>
 </template>
 
 <style scoped>
-.app-container {
-  display: flex;
-  flex-direction: column;
+.app {
   height: 100vh;
-  width: 100vw;
-  padding: 1rem;
-  box-sizing: border-box;
-  gap: 1rem;
-}
-
-/* Loading Overlay */
-.loading-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.7);
-  backdrop-filter: blur(4px);
+  min-height: 640px;
   display: flex;
   flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+/* Top bar */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  color: white;
-  gap: 1rem;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 10px 12px 10px 20px;
 }
 
-.spinner {
-  width: 40px;
-  height: 40px;
-  border: 3px solid rgba(255,255,255,0.2);
-  border-top-color: #3b82f6;
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.brand h1 {
+  margin: 0 10px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.stats {
+  margin: 0;
+  font: 500 13px var(--font-mono);
+  color: var(--text-muted);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.tab {
+  min-height: 40px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.tab:hover { color: var(--text); }
+.tab.active { background: var(--raised); color: var(--text); }
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.divider {
+  width: 1px;
+  height: 28px;
+  margin: 0 6px;
+  background: var(--border);
+}
+
+.run-btn { min-width: 104px; }
+
+.credit {
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.credit strong { color: var(--text-2); font-weight: 600; }
+
+/* Workspace */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.side {
+  align-self: flex-start;
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.params { flex: 1 1 240px; max-width: 280px; }
+.results { flex: 1 1 280px; max-width: 340px; }
+
+.canvas-area {
+  flex: 999 1 480px;
+  min-width: 0;
+  min-height: 420px;
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 40%;
+  background: var(--accent);
+  border-radius: 2px;
+  animation: slide 1s ease-in-out infinite;
+  z-index: 2;
+}
+@keyframes slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-bar { animation: none; width: 100%; opacity: 0.6; }
+}
+
+/* Parameters */
+.eyebrow {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.seg {
+  min-height: 40px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.seg.active { background: var(--raised); color: var(--text); }
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.control-row {
+  display: flex;
+  justify-content: space-between;
+}
+.control-row .mono { color: var(--text); }
+.control input[type="range"] { accent-color: var(--accent); }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+.note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+/* Results */
+.results-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.results-head .mono { font-size: 12px; }
+
+.empty-state, .no-path {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.error-state {
+  padding: 14px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #FCA5A5;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.tile {
+  padding: 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.tile-label {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.tile-value {
+  margin: 0;
+  font: 600 22px var(--font-mono);
+  color: var(--text);
+}
+.accent-path { color: #F5B160; }
+
+.sub {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.route {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.route li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+}
+.dot {
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+  background: var(--path);
+  flex-shrink: 0;
+}
+.route-node {
+  flex: 1;
+  font: 600 14px var(--font-mono);
+}
+.route .mono { font-size: 12px; }
+
+.chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font: 500 12px var(--font-mono);
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
+.communities {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
+.community { display: flex; flex-direction: column; gap: 8px; }
+.community-head { display: flex; align-items: center; gap: 10px; }
+.swatch { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+.community-name { flex: 1; font-size: 14px; font-weight: 600; }
+.community-head .mono { font-size: 12px; }
+.members {
+  margin: 0;
+  font: 500 12px/1.6 var(--font-mono);
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.rank {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.rank th, .rank td {
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid #1E2533;
+}
+.rank thead th {
+  background: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.rank tbody th { font-weight: 600; }
+.rank tbody tr:last-child td, .rank tbody tr:last-child th { border-bottom: none; }
+.rank .num { text-align: right; }
+.rank .score { color: #8FB0FF; }
+
+.link-btn {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #8FB0FF;
+  font-size: 13px;
+  font-weight: 600;
+}
+.link-btn:hover { color: #C2D3FF; }
 
 /* Modal */
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
+  z-index: 1001;
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1001;
+  background: rgba(5, 7, 12, 0.7);
 }
-
 .modal {
-  min-width: 380px;
-  max-width: 450px;
+  width: min(420px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 16px;
 }
+.modal h3 { margin: 0; font-size: 17px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-.modal h3 {
-  margin: 0;
-  font-size: 1.15rem;
-}
-
-.modal-input {
-  padding: 0.75rem;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid var(--border-color);
-  color: white;
-  font-family: inherit;
-  font-size: 1rem;
-  outline: none;
-  transition: border-color 0.2s;
-}
-
-.modal-input:focus {
-  border-color: var(--primary-color);
-}
-
-.modal-actions {
-  display: flex;
-  gap: 0.75rem;
-  justify-content: flex-end;
-}
-
-/* Transitions */
-.fade-enter-active, .fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-.fade-enter-from, .fade-leave-to {
-  opacity: 0;
-}
-
-.topbar {
-  padding: 1rem 2rem;
-  text-align: left;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.topbar h1 {
-  margin: 0;
-  font-size: 1.5rem;
-  background: linear-gradient(135deg, #60a5fa 0%, #3b82f6 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.topbar p {
-  margin: 0;
-  color: var(--edge-color);
-}
-
-.author-credits {
-  font-size: 0.9rem;
-  color: var(--text-color);
-  opacity: 0.8;
-  background: rgba(255, 255, 255, 0.05);
-  padding: 0.5rem 1rem;
-  border-radius: 20px;
-  border: 1px solid var(--border-color);
-}
-.author-credits strong {
-  color: var(--primary-color);
-}
-
-.main-content {
-  display: flex;
-  flex: 1;
-  gap: 1rem;
-  min-height: 0;
-}
-
-.sidebar-left, .sidebar-right {
-  width: 320px;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-  overflow-y: auto;
-}
-
-h2 {
-  margin: 0;
-  font-size: 1.25rem;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 0.5rem;
-}
-
-.control-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  text-align: left;
-}
-
-select {
-  padding: 0.75rem;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid var(--border-color);
-  color: white;
-  font-family: inherit;
-  cursor: pointer;
-  outline: none;
-  transition: all 0.2s;
-}
-
-select:focus {
-  border-color: var(--primary-color);
-}
-
-.actions, .api-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.api-actions {
-  border-top: 1px solid var(--border-color);
-  padding-top: 1rem;
-}
-
-.run-btn { background: #10b981; }
-.run-btn:hover:not(:disabled) { background: #059669; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.4); }
-
-.clear-btn { background: transparent; border: 1px solid #ef4444; color: #ef4444; }
-.clear-btn:hover:not(:disabled) { background: rgba(239, 68, 68, 0.1); }
-
-.seed-btn { background: #8b5cf6; }
-.seed-btn:hover:not(:disabled) { background: #7c3aed; box-shadow: 0 4px 12px rgba(139, 92, 246, 0.4); }
-
-.secondary-btn { background: #334155; }
-.secondary-btn:hover:not(:disabled) { background: #475569; }
-
-.canvas-area {
-  flex: 1;
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.2);
-}
-
-/* Results Panel Styling */
-.empty-state {
-  color: #94a3b8;
-  text-align: center;
-  margin-top: 2rem;
-  font-style: italic;
-}
-
-.error-state {
-  color: #ef4444;
-  text-align: center;
-  margin-top: 1rem;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  border-radius: 8px;
-  padding: 1rem;
-}
-
-.results-content {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-.metric-box {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: rgba(255,255,255,0.05);
-  padding: 1rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-}
-
-.metric-label {
-  color: #cbd5e1;
-  font-size: 0.9rem;
-}
-
-.metric-value.highlight {
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: #38bdf8;
-}
-
-.path-results h3 {
-  font-size: 1rem;
-  margin: 0 0 0.5rem 0;
-  color: #f8fafc;
-}
-
-.path-sequence {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  background: rgba(0,0,0,0.2);
-  padding: 1rem;
-  border-radius: 8px;
-}
-
-.path-node {
-  font-size: 0.9rem;
-  color: #ef4444;
-  font-weight: 600;
-}
-
-.path-arrow {
-  color: #64748b;
-  margin-left: 0.5rem;
-}
-
-.metric-scrollbox {
-  max-height: 400px;
-  overflow-y: auto;
-  background: rgba(0,0,0,0.2);
-  border-radius: 8px;
-  padding: 0.5rem;
-}
-
-.metric-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.5rem;
-  border-bottom: 1px solid rgba(255,255,255,0.05);
-  font-family: monospace;
-}
-
-.node-id { color: #94a3b8; }
-.node-val { color: #10b981; font-weight: bold; }
+.fade-enter-active, .fade-leave-active { transition: opacity 0.15s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
 </style>

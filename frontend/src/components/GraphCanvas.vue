@@ -1,18 +1,27 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import axios from 'axios';
+
+const props = defineProps({
+    sourceId: { type: String, default: '' },
+    targetId: { type: String, default: '' },
+    showSource: { type: Boolean, default: false },
+    showTarget: { type: Boolean, default: false },
+});
 
 const emit = defineEmits(['graph-updated', 'algorithm-complete', 'loading']);
 
 const canvas = ref(null);
 const ctx = ref(null);
+const size = ref({ w: 0, h: 0 });
 
 const nodes = ref([]);
 const edges = ref([]);
 const selectedNodeId = ref(null);
-const pathNodeIds = ref([]);
+// How the last algorithm result is drawn on the graph (see setView*)
+const view = ref({ kind: 'none' });
 const needsRedraw = ref(true);
-const animationFrameId = ref(null);
+let animationFrameId = null;
 
 const apiBase = import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/graphs';
 const graphId = ref(null);
@@ -29,10 +38,26 @@ const isPanning = ref(false);
 const panStart = ref({ x: 0, y: 0 });
 const panCameraStart = ref({ x: 0, y: 0 });
 
-const NODE_RADIUS = 20;
-const MIN_ZOOM = 0.3;
+const NODE_RADIUS = 15;
+const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 3.0;
 const ZOOM_SPEED = 0.001;
+
+const COLORS = {
+    edge: '#2B3447',
+    node: '#1A2030',
+    nodeBorder: '#3A4560',
+    label: '#AEB8CC',
+    accent: '#5B8CFF',
+    path: '#F5A54A',
+    pathText: '#1A1206',
+    dark: '#0B0E14',
+};
+const COMMUNITY_COLORS = ['#5B8CFF', '#F5A54A', '#7EE0C3', '#E879A6', '#C9A2FF', '#FFD166', '#4FC3F7', '#FF8A65'];
+
+const MONO = '"JetBrains Mono", ui-monospace, monospace';
+
+const zoomPct = computed(() => Math.round(camera.value.zoom * 100));
 
 // Generate random UUID v4
 const uuidv4 = () => {
@@ -46,20 +71,16 @@ const requestRedraw = () => {
     needsRedraw.value = true;
 };
 
-// Convert screen coords to world coords
-const screenToWorld = (sx, sy) => {
-    return {
-        x: (sx - camera.value.x) / camera.value.zoom,
-        y: (sy - camera.value.y) / camera.value.zoom
-    };
-};
+const edgeKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-// Convert world coords to screen coords
-const worldToScreen = (wx, wy) => {
-    return {
-        x: wx * camera.value.zoom + camera.value.x,
-        y: wy * camera.value.zoom + camera.value.y
-    };
+// Convert screen coords to world coords
+const screenToWorld = (sx, sy) => ({
+    x: (sx - camera.value.x) / camera.value.zoom,
+    y: (sy - camera.value.y) / camera.value.zoom
+});
+
+const emitGraphUpdated = () => {
+    emit('graph-updated', nodes.value, { edgeCount: edges.value.length, directed: isDirected.value });
 };
 
 // Initialize Canvas
@@ -79,16 +100,21 @@ onUnmounted(() => {
     if (canvas.value) {
         canvas.value.removeEventListener('wheel', handleWheel);
     }
-    if (animationFrameId.value) {
-        cancelAnimationFrame(animationFrameId.value);
+    if (animationFrameId) {
+        cancelAnimationFrame(animationFrameId);
     }
 });
 
+watch(() => [props.sourceId, props.targetId, props.showSource, props.showTarget], requestRedraw);
+
+// Size the backing store to the device pixel ratio so lines and text stay sharp
 const resizeCanvas = () => {
     if (!canvas.value) return;
     const parent = canvas.value.parentElement;
-    canvas.value.width = parent.clientWidth;
-    canvas.value.height = parent.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    size.value = { w: parent.clientWidth, h: parent.clientHeight };
+    canvas.value.width = Math.round(size.value.w * dpr);
+    canvas.value.height = Math.round(size.value.h * dpr);
     requestRedraw();
 };
 
@@ -102,98 +128,140 @@ const createGraph = async (directed = false) => {
     }
 }
 
-// Draw Loop
+// ---------- Drawing ----------
+
+const nodeStyle = (node, v) => {
+    let r = NODE_RADIUS, fill = COLORS.node, stroke = COLORS.nodeBorder, text = COLORS.label, glow = null;
+
+    if (v.kind === 'path' && v.ids.has(node.id)) {
+        fill = stroke = COLORS.path; text = COLORS.pathText;
+        if (node.id === v.first || node.id === v.last) { r = 18; glow = 'rgba(245,165,74,0.25)'; }
+    } else if (v.kind === 'traversal' && v.order.has(node.id)) {
+        // Earlier visits are brighter
+        const t = 1 - v.order.get(node.id) / Math.max(1, v.order.size);
+        fill = `rgba(245,165,74,${(0.25 + t * 0.75).toFixed(2)})`; stroke = COLORS.path;
+        text = t > 0.5 ? COLORS.pathText : '#F3E3CC';
+    } else if (v.kind === 'score') {
+        const t = v.scores.get(node.id) ?? 0;
+        r = 12 + t * 11;
+        fill = `rgba(91,140,255,${(0.18 + t * 0.72).toFixed(2)})`; stroke = COLORS.accent;
+        text = t > 0.5 ? '#06122E' : '#E6EAF2';
+    } else if (v.kind === 'community' && v.colorOf.has(node.id)) {
+        fill = stroke = v.colorOf.get(node.id); text = COLORS.dark;
+    }
+
+    if (draggingNode.value === node.id || selectedNodeId.value === node.id) {
+        glow = 'rgba(91,140,255,0.35)'; stroke = COLORS.accent;
+    }
+    return { r, fill, stroke, text, glow };
+};
+
+const drawPill = (c, text, x, y, zoom, { bg, border, color, font }) => {
+    const padX = 6 / zoom, h = 18 / zoom;
+    c.font = font;
+    const w = c.measureText(text).width + padX * 2;
+    c.beginPath();
+    c.roundRect(x - w / 2, y - h / 2, w, h, 5 / zoom);
+    c.fillStyle = bg;
+    c.fill();
+    if (border) {
+        c.strokeStyle = border;
+        c.lineWidth = 1 / zoom;
+        c.stroke();
+    }
+    c.fillStyle = color;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(text, x, y + 0.5 / zoom);
+};
+
 const draw = () => {
     if (!ctx.value || !canvas.value) return;
     const c = ctx.value;
     const cam = camera.value;
+    const z = cam.zoom;
+    const dpr = window.devicePixelRatio || 1;
+    const v = view.value;
+    const byId = new Map(nodes.value.map(n => [n.id, n]));
 
-    c.clearRect(0, 0, canvas.value.width, canvas.value.height);
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, size.value.w, size.value.h);
     c.save();
     c.translate(cam.x, cam.y);
-    c.scale(cam.zoom, cam.zoom);
+    c.scale(z, z);
 
-    // Draw edges
-    edges.value.forEach(edge => {
-        const source = nodes.value.find(n => n.id === edge.source);
-        const target = nodes.value.find(n => n.id === edge.target);
+    // Edges
+    const pathLabels = [];
+    for (const edge of edges.value) {
+        const s = byId.get(edge.source);
+        const t = byId.get(edge.target);
+        if (!s || !t) continue;
 
-        if (source && target) {
-            c.beginPath();
-            c.moveTo(source.x, source.y);
-            c.lineTo(target.x, target.y);
-
-            const sourceIndex = pathNodeIds.value.indexOf(source.id);
-            const targetIndex = pathNodeIds.value.indexOf(target.id);
-
-            if (sourceIndex !== -1 && targetIndex !== -1 && Math.abs(sourceIndex - targetIndex) === 1) {
-                c.strokeStyle = '#ef4444';
-                c.lineWidth = 4 / cam.zoom;
-            } else {
-                c.strokeStyle = '#94a3b8';
-                c.lineWidth = 2 / cam.zoom;
-            }
-
-            c.stroke();
-
-            // Draw Weight
-            const midX = (source.x + target.x) / 2;
-            const midY = (source.y + target.y) / 2;
-            const fontSize = Math.max(10, 14 / cam.zoom);
-            c.fillStyle = 'rgba(255,255,255,0.7)';
-            c.font = `${fontSize}px Inter`;
-            c.fillText(edge.weight.toFixed(1), midX + 10 / cam.zoom, midY - 10 / cam.zoom);
+        let color = COLORS.edge, width = 1.5;
+        if (v.kind === 'path' && v.edges.has(edgeKey(s.id, t.id))) {
+            color = COLORS.path; width = 3;
+            pathLabels.push({ x: (s.x + t.x) / 2, y: (s.y + t.y) / 2, w: edge.weight });
+        } else if (v.kind === 'community') {
+            const cs = v.colorOf.get(s.id);
+            if (cs && cs === v.colorOf.get(t.id)) { color = cs + '66'; width = 2; }
         }
-    });
 
-    // Draw nodes
-    nodes.value.forEach(node => {
-        const r = NODE_RADIUS / cam.zoom;
+        c.beginPath();
+        c.moveTo(s.x, s.y);
+        c.lineTo(t.x, t.y);
+        c.strokeStyle = color;
+        c.lineWidth = width / z;
+        c.stroke();
+    }
+
+    // Weights are only shown on the highlighted path, to keep the graph readable
+    for (const l of pathLabels) {
+        drawPill(c, l.w.toFixed(1), l.x, l.y, z, {
+            bg: COLORS.dark, border: '#5A4220', color: '#F5B160', font: `600 ${11 / z}px ${MONO}`
+        });
+    }
+
+    // Nodes
+    for (const node of nodes.value) {
+        const st = nodeStyle(node, v);
+        const r = st.r / z;
+
+        if (st.glow) {
+            c.beginPath();
+            c.arc(node.x, node.y, r + 5 / z, 0, Math.PI * 2);
+            c.fillStyle = st.glow;
+            c.fill();
+        }
 
         c.beginPath();
         c.arc(node.x, node.y, r, 0, Math.PI * 2);
-
-        if (draggingNode.value === node.id) {
-            c.fillStyle = '#22d3ee'; // Cyan while dragging
-            c.shadowBlur = 20 / cam.zoom;
-            c.shadowColor = '#22d3ee';
-        } else if (selectedNodeId.value === node.id) {
-            c.fillStyle = '#f59e0b';
-            c.shadowBlur = 15 / cam.zoom;
-            c.shadowColor = '#f59e0b';
-        } else if (pathNodeIds.value.includes(node.id)) {
-            c.fillStyle = '#ef4444';
-            c.shadowBlur = 15 / cam.zoom;
-            c.shadowColor = '#ef4444';
-        } else {
-            c.fillStyle = '#3b82f6';
-            c.shadowBlur = 0;
-        }
-
+        c.fillStyle = st.fill;
         c.fill();
-        c.strokeStyle = 'rgba(255,255,255,0.8)';
-        c.lineWidth = 2 / cam.zoom;
+        c.strokeStyle = st.stroke;
+        c.lineWidth = 2 / z;
         c.stroke();
 
-        c.shadowBlur = 0;
-
-        const fontSize = Math.max(8, 12 / cam.zoom);
-        c.fillStyle = '#fff';
-        c.font = `${fontSize}px Inter`;
+        c.fillStyle = st.text;
+        c.font = `600 ${(st.r >= 15 ? 11 : 10) / z}px ${MONO}`;
         c.textAlign = 'center';
         c.textBaseline = 'middle';
-        c.fillText(node.label, node.x, node.y);
-    });
+        c.fillText(node.label, node.x, node.y + 0.5 / z);
+    }
+
+    // Source / target tags
+    const tags = [];
+    if (props.showSource && props.sourceId) tags.push(['SOURCE', props.sourceId]);
+    if (props.showTarget && props.targetId && props.targetId !== props.sourceId) tags.push(['TARGET', props.targetId]);
+    for (const [label, id] of tags) {
+        const n = byId.get(id);
+        if (!n) continue;
+        const r = nodeStyle(n, v).r / z;
+        drawPill(c, label, n.x, n.y - r - 16 / z, z, {
+            bg: COLORS.path, color: COLORS.pathText, font: `700 ${10 / z}px Inter, system-ui, sans-serif`
+        });
+    }
 
     c.restore();
-
-    // Draw zoom indicator (screen space)
-    const zoomPct = Math.round(cam.zoom * 100);
-    c.fillStyle = 'rgba(255,255,255,0.3)';
-    c.font = '12px Inter';
-    c.textAlign = 'right';
-    c.textBaseline = 'bottom';
-    c.fillText(`${zoomPct}%`, canvas.value.width - 16, canvas.value.height - 16);
 };
 
 const animate = () => {
@@ -201,25 +269,24 @@ const animate = () => {
         draw();
         needsRedraw.value = false;
     }
-    animationFrameId.value = requestAnimationFrame(animate);
+    animationFrameId = requestAnimationFrame(animate);
 };
 
-// Find node at world coordinates
+// ---------- Interaction ----------
+
 const findNodeAt = (wx, wy) => {
-    const hitRadius = NODE_RADIUS / camera.value.zoom;
-    return nodes.value.find(n => {
-        const dx = n.x - wx;
-        const dy = n.y - wy;
-        return Math.sqrt(dx * dx + dy * dy) < hitRadius;
-    });
+    const hitRadius = (NODE_RADIUS + 3) / camera.value.zoom;
+    return nodes.value.find(n => Math.hypot(n.x - wx, n.y - wy) < hitRadius);
 };
 
-// Mouse handlers
+const eventPos = (e) => {
+    const rect = canvas.value.getBoundingClientRect();
+    return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
+};
+
 const handleMouseDown = (e) => {
     if (!canvas.value) return;
-    const rect = canvas.value.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
+    const { sx, sy } = eventPos(e);
 
     // Middle mouse button or ctrl+click for panning
     if (e.button === 1 || (e.button === 0 && e.ctrlKey)) {
@@ -229,12 +296,10 @@ const handleMouseDown = (e) => {
         e.preventDefault();
         return;
     }
-
     if (e.button !== 0) return;
 
     const world = screenToWorld(sx, sy);
     const clickedNode = findNodeAt(world.x, world.y);
-
     if (clickedNode) {
         draggingNode.value = clickedNode.id;
         isDragging.value = false;
@@ -245,11 +310,8 @@ const handleMouseDown = (e) => {
 
 const handleMouseMove = (e) => {
     if (!canvas.value) return;
-    const rect = canvas.value.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
+    const { sx, sy } = eventPos(e);
 
-    // Panning
     if (isPanning.value) {
         camera.value.x = panCameraStart.value.x + (sx - panStart.value.x);
         camera.value.y = panCameraStart.value.y + (sy - panStart.value.y);
@@ -257,16 +319,11 @@ const handleMouseMove = (e) => {
         return;
     }
 
-    // Dragging node
     if (draggingNode.value) {
         const world = screenToWorld(sx, sy);
-        const dx = world.x - dragStartPos.value.x;
-        const dy = world.y - dragStartPos.value.y;
-
-        if (!isDragging.value && Math.sqrt(dx * dx + dy * dy) > 3) {
+        if (!isDragging.value && Math.hypot(world.x - dragStartPos.value.x, world.y - dragStartPos.value.y) > 3) {
             isDragging.value = true;
         }
-
         if (isDragging.value) {
             const node = nodes.value.find(n => n.id === draggingNode.value);
             if (node) {
@@ -278,26 +335,29 @@ const handleMouseMove = (e) => {
     }
 };
 
+const nextLabel = () => {
+    let max = -1;
+    for (const n of nodes.value) {
+        const m = /^N(\d+)$/.exec(n.label);
+        if (m) max = Math.max(max, Number(m[1]));
+    }
+    return 'N' + (max + 1);
+};
+
 const handleMouseUp = (e) => {
     if (!canvas.value) return;
 
-    // End panning
     if (isPanning.value) {
         isPanning.value = false;
         return;
     }
 
-    const rect = canvas.value.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
+    const { sx, sy } = eventPos(e);
     const world = screenToWorld(sx, sy);
 
     if (draggingNode.value) {
-        if (isDragging.value) {
-            // Was a drag — just release, emit updated positions
-            emit('graph-updated', nodes.value);
-        } else {
-            // Was a click on a node (no drag)
+        if (!isDragging.value) {
+            // A click on a node (no drag): select it, or connect it to the selected one
             const clickedNode = findNodeAt(world.x, world.y);
             if (clickedNode) {
                 if (selectedNodeId.value && selectedNodeId.value !== clickedNode.id) {
@@ -309,93 +369,133 @@ const handleMouseUp = (e) => {
                     selectedNodeId.value = clickedNode.id;
                 }
             }
-            pathNodeIds.value = [];
         }
-
         draggingNode.value = null;
         isDragging.value = false;
         requestRedraw();
         return;
     }
 
-    // Clicked on empty space — create node
-    if (e.button === 0 && !e.ctrlKey) {
-        const newNodeId = uuidv4();
-        nodes.value.push({
-            id: newNodeId,
-            label: "N" + (nodes.value.length + 1),
-            x: world.x,
-            y: world.y
-        });
-        emit('graph-updated', nodes.value);
+    // Click on empty space: create a node
+    if (e.type === 'mouseup' && e.button === 0 && !e.ctrlKey) {
+        nodes.value.push({ id: uuidv4(), label: nextLabel(), x: world.x, y: world.y });
         selectedNodeId.value = null;
-        pathNodeIds.value = [];
-        requestRedraw();
+        clearResult();
+        emitGraphUpdated();
     }
+};
+
+const zoomAt = (sx, sy, newZoom) => {
+    const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom));
+    const wx = (sx - camera.value.x) / camera.value.zoom;
+    const wy = (sy - camera.value.y) / camera.value.zoom;
+    camera.value.zoom = z;
+    camera.value.x = sx - wx * z;
+    camera.value.y = sy - wy * z;
+    requestRedraw();
 };
 
 const handleWheel = (e) => {
     e.preventDefault();
     if (!canvas.value) return;
-
-    const rect = canvas.value.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    const oldZoom = camera.value.zoom;
-    const delta = -e.deltaY * ZOOM_SPEED;
-    const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * (1 + delta)));
-
-    // Zoom toward cursor position
-    const worldBeforeX = (sx - camera.value.x) / oldZoom;
-    const worldBeforeY = (sy - camera.value.y) / oldZoom;
-
-    camera.value.zoom = newZoom;
-    camera.value.x = sx - worldBeforeX * newZoom;
-    camera.value.y = sy - worldBeforeY * newZoom;
-
-    requestRedraw();
+    const { sx, sy } = eventPos(e);
+    zoomAt(sx, sy, camera.value.zoom * (1 - e.deltaY * ZOOM_SPEED));
 };
+
+const zoomIn = () => zoomAt(size.value.w / 2, size.value.h / 2, camera.value.zoom * 1.25);
+const zoomOut = () => zoomAt(size.value.w / 2, size.value.h / 2, camera.value.zoom / 1.25);
 
 const handleContextMenu = (e) => {
-    e.preventDefault(); // Prevent right-click menu on canvas
+    e.preventDefault();
 };
 
-// Edge creation
+// ---------- Graph editing ----------
+
 const createEdge = async (sourceId, targetId) => {
     const duplicate = isDirected.value
         ? edges.value.find(e => e.source === sourceId && e.target === targetId)
-        : edges.value.find(e =>
-            (e.source === sourceId && e.target === targetId) ||
-            (e.source === targetId && e.target === sourceId));
-
+        : edges.value.find(e => edgeKey(e.source, e.target) === edgeKey(sourceId, targetId));
     if (duplicate) return;
 
     const source = nodes.value.find(n => n.id === sourceId);
     const target = nodes.value.find(n => n.id === targetId);
     if (!source || !target) return;
 
-    const dx = source.x - target.x;
-    const dy = source.y - target.y;
-    const distance = Math.sqrt(dx * dx + dy * dy) / 10;
-
+    const distance = Math.hypot(source.x - target.x, source.y - target.y) / 10;
     edges.value.push({ source: sourceId, target: targetId, weight: distance });
-    requestRedraw();
+    clearResult();
+    emitGraphUpdated();
 
     if (graphId.value) {
         await axios.post(`${apiBase}/${graphId.value}/edges`, [{
             source: sourceId,
-            sourceProps: { x: source.x, y: source.y },
             target: targetId,
-            targetProps: { x: target.x, y: target.y },
             weight: distance
         }]);
     }
 };
 
-const lastExecutionTime = ref(null);
+// ---------- Algorithms ----------
 
-const runAlgorithm = async (algo, explicitSourceId, explicitTargetId) => {
+const clearResult = () => {
+    view.value = { kind: 'none' };
+    requestRedraw();
+};
+
+// Normalise a score map to 0..1 so it can drive node size and brightness
+const normalise = (scores) => {
+    const vals = Object.values(scores).map(Number).filter(Number.isFinite);
+    const min = Math.min(...vals), max = Math.max(...vals);
+    const span = max - min || 1;
+    return new Map(Object.entries(scores).map(([id, s]) => [id, (Number(s) - min) / span]));
+};
+
+const lookupWeight = (a, b) => {
+    let best = null;
+    for (const e of edges.value) {
+        const match = (e.source === a && e.target === b) || (!isDirected.value && e.source === b && e.target === a);
+        if (match && (best === null || e.weight < best)) best = e.weight;
+    }
+    return best;
+};
+
+const buildView = (algo, data) => {
+    if (algo === 'dijkstra' || algo === 'astar') {
+        const ids = data?.pathNodeIds || [];
+        const pathEdges = new Set();
+        for (let i = 0; i < ids.length - 1; i++) pathEdges.add(edgeKey(ids[i], ids[i + 1]));
+        return { kind: 'path', ids: new Set(ids), edges: pathEdges, first: ids[0], last: ids[ids.length - 1] };
+    }
+    if (algo === 'bfs' || algo === 'dfs') {
+        const order = Array.isArray(data) ? data : [];
+        return { kind: 'traversal', order: new Map(order.map((id, i) => [id, i])) };
+    }
+    if (algo === 'louvain') {
+        const ids = [...new Set(Object.values(data || {}))];
+        const colorFor = new Map(ids.map((cid, i) => [cid, COMMUNITY_COLORS[i % COMMUNITY_COLORS.length]]));
+        return { kind: 'community', colorOf: new Map(Object.entries(data || {}).map(([n, cid]) => [n, colorFor.get(cid)])) };
+    }
+    return { kind: 'score', scores: normalise(data || {}) };
+};
+
+// Extra details for the results panel that only the canvas knows (edge weights, colours)
+const describeResult = (algo, data, v) => {
+    if (v.kind === 'path') {
+        const ids = data?.pathNodeIds || [];
+        return { steps: ids.map((id, i) => ({ id, weight: i === 0 ? null : lookupWeight(ids[i - 1], id) })) };
+    }
+    if (v.kind === 'community') {
+        const groups = new Map();
+        for (const [nodeId, cid] of Object.entries(data || {})) {
+            if (!groups.has(cid)) groups.set(cid, { id: cid, color: v.colorOf.get(nodeId), members: [] });
+            groups.get(cid).members.push(nodeId);
+        }
+        return { communities: [...groups.values()].sort((a, b) => b.members.length - a.members.length) };
+    }
+    return {};
+};
+
+const runAlgorithm = async (algo, explicitSourceId, explicitTargetId, options = {}) => {
     if (!graphId.value || nodes.value.length < 2) return;
 
     const sourceNode = explicitSourceId || nodes.value[0].id;
@@ -411,34 +511,194 @@ const runAlgorithm = async (algo, explicitSourceId, explicitTargetId) => {
         else if (algo === 'astar') { url += 'shortest-path/astar'; params.set('source', sourceNode); params.set('target', targetNode); }
         else if (algo === 'bfs') { url += 'traversal/bfs'; params.set('source', sourceNode); }
         else if (algo === 'dfs') { url += 'traversal/dfs'; params.set('source', sourceNode); }
-        else if (algo === 'pagerank') { url += 'pagerank'; }
+        else if (algo === 'pagerank') {
+            url += 'pagerank';
+            if (options.dampingFactor != null) params.set('dampingFactor', options.dampingFactor);
+            if (options.maxIterations != null) params.set('maxIterations', options.maxIterations);
+        }
         else if (algo === 'louvain') { url += 'community/louvain'; }
         else if (algo === 'closeness') { url += 'centrality/closeness'; }
-        else if (algo === 'betweenness') { url += 'centrality/betweenness'; }
+        else if (algo === 'betweenness') { url += 'centrality/betweenness'; params.set('weighted', !!options.weighted); }
 
         const queryString = params.toString();
         if (queryString) url += '?' + queryString;
 
         const response = await axios.post(url);
         const resultData = response.data.result;
-        lastExecutionTime.value = response.data.executionTimeMs;
 
-        if (algo === 'dijkstra' || algo === 'astar') {
-            pathNodeIds.value = resultData?.pathNodeIds || [];
-        } else if (algo === 'bfs' || algo === 'dfs') {
-            pathNodeIds.value = Array.isArray(resultData) ? resultData : [];
-        } else {
-            pathNodeIds.value = nodes.value.map(n => n.id);
-        }
-
+        view.value = buildView(algo, resultData);
         requestRedraw();
-        emit('algorithm-complete', { algo, time: response.data.executionTimeMs, result: resultData });
+        emit('algorithm-complete', {
+            algo,
+            time: response.data.executionTimeMs,
+            result: resultData,
+            ...describeResult(algo, resultData, view.value)
+        });
     } catch (e) {
         console.error("Algo Failed", e);
-        pathNodeIds.value = [];
-        lastExecutionTime.value = null;
-        requestRedraw();
+        clearResult();
         emit('algorithm-complete', { algo, time: null, result: null, error: e.response?.data || 'Algorithm failed' });
+    } finally {
+        emit('loading', false);
+    }
+};
+
+// ---------- Layout ----------
+
+// Fruchterman–Reingold force-directed layout: connected nodes pull together,
+// all nodes push apart, so clusters separate and edges cross less.
+const forceLayout = (serverNodes, serverEdges) => {
+    const n = serverNodes.length;
+    const W = Math.max(600, size.value.w || 800);
+    const H = Math.max(450, size.value.h || 600);
+    const k = Math.sqrt((W * H) / Math.max(1, n)) * 0.75;
+
+    const pos = serverNodes.map((_, i) => {
+        const a = (i / Math.max(1, n)) * Math.PI * 2;
+        const rad = Math.min(W, H) * 0.35 * (0.5 + Math.random() * 0.5);
+        return { x: W / 2 + Math.cos(a) * rad, y: H / 2 + Math.sin(a) * rad };
+    });
+    const index = new Map(serverNodes.map((node, i) => [node.id, i]));
+    const links = serverEdges
+        .map(e => [index.get(e.source), index.get(e.target)])
+        .filter(([a, b]) => a !== undefined && b !== undefined);
+
+    // Repulsion is O(n²) per step, so do fewer steps on big graphs
+    const iterations = n > 600 ? 0 : n > 200 ? 60 : 300;
+    let temp = W / 10;
+    for (let it = 0; it < iterations; it++) {
+        const disp = pos.map(() => ({ x: 0, y: 0 }));
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+                let dx = pos[i].x - pos[j].x, dy = pos[i].y - pos[j].y;
+                const d = Math.hypot(dx, dy) || 0.01;
+                const f = (k * k) / d;
+                dx = (dx / d) * f; dy = (dy / d) * f;
+                disp[i].x += dx; disp[i].y += dy;
+                disp[j].x -= dx; disp[j].y -= dy;
+            }
+        }
+        for (const [a, b] of links) {
+            let dx = pos[a].x - pos[b].x, dy = pos[a].y - pos[b].y;
+            const d = Math.hypot(dx, dy) || 0.01;
+            const f = (d * d) / k;
+            dx = (dx / d) * f; dy = (dy / d) * f;
+            disp[a].x -= dx; disp[a].y -= dy;
+            disp[b].x += dx; disp[b].y += dy;
+        }
+        for (let i = 0; i < n; i++) {
+            // Gentle pull toward the centre keeps long chains from stretching the layout
+            disp[i].x -= (pos[i].x - W / 2) * 0.1;
+            disp[i].y -= (pos[i].y - H / 2) * 0.1;
+            const d = Math.hypot(disp[i].x, disp[i].y) || 0.01;
+            pos[i].x += (disp[i].x / d) * Math.min(d, temp);
+            pos[i].y += (disp[i].y / d) * Math.min(d, temp);
+        }
+        temp *= 0.97;
+    }
+
+    return serverNodes.map((node, i) => ({
+        id: node.id,
+        label: node.id.length <= 5 ? node.id : node.id.substring(0, 4),
+        x: pos[i].x,
+        y: pos[i].y
+    }));
+};
+
+// Fit all nodes in view with some padding
+const resetView = () => {
+    if (nodes.value.length === 0 || !size.value.w) {
+        camera.value = { x: 0, y: 0, zoom: 1 };
+        requestRedraw();
+        return;
+    }
+    const xs = nodes.value.map(n => n.x), ys = nodes.value.map(n => n.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const pad = 76; // clears the zoom controls and hint at the bottom
+    const zoom = Math.max(MIN_ZOOM, Math.min(1.5,
+        (size.value.w - pad * 2) / Math.max(1, maxX - minX),
+        (size.value.h - pad * 2) / Math.max(1, maxY - minY)));
+    camera.value = {
+        zoom,
+        x: size.value.w / 2 - ((minX + maxX) / 2) * zoom,
+        y: size.value.h / 2 - ((minY + maxY) / 2) * zoom
+    };
+    requestRedraw();
+};
+
+// ---------- Loading graphs from the backend ----------
+
+// The API paginates (max 1000 per page), so keep fetching until a short page comes back.
+const PAGE_SIZE = 1000;
+const fetchAllPages = async (resource) => {
+    const all = [];
+    for (let page = 0; ; page++) {
+        const res = await axios.get(`${apiBase}/${graphId.value}/${resource}`, {
+            params: { page, size: PAGE_SIZE }
+        });
+        const batch = res.data || [];
+        all.push(...batch);
+        if (batch.length < PAGE_SIZE) return all;
+    }
+};
+
+// Backend edges look like { source: { id, ... }, target: { id, ... }, weight }.
+// Undirected graphs store each edge in both directions; edges are drawn without
+// arrowheads, so keep only one line per node pair.
+const toCanvasEdges = (serverEdges) => {
+    const seen = new Set();
+    const result = [];
+    for (const e of serverEdges) {
+        const source = e.source?.id;
+        const target = e.target?.id;
+        if (!source || !target) continue;
+        const key = edgeKey(source, target);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        result.push({ source, target, weight: e.weight });
+    }
+    return result;
+};
+
+const fetchGraphData = async () => {
+    const [serverNodes, serverEdges] = await Promise.all([
+        fetchAllPages('nodes'),
+        fetchAllPages('edges')
+    ]);
+    edges.value = toCanvasEdges(serverEdges);
+    nodes.value = forceLayout(serverNodes, edges.value);
+};
+
+const afterGraphLoaded = () => {
+    selectedNodeId.value = null;
+    view.value = { kind: 'none' };
+    resetView();
+    emitGraphUpdated();
+};
+
+const seedRandomGraph = async () => {
+    emit('loading', true);
+    try {
+        const response = await axios.post(`${apiBase}/seed/random?nodes=30&edges=60`);
+        graphId.value = response.data.id;
+        isDirected.value = false;
+        await fetchGraphData();
+        afterGraphLoaded();
+    } catch (e) {
+        console.error("Failed to seed graph", e);
+    } finally {
+        emit('loading', false);
+    }
+};
+
+const loadGraphId = async (id) => {
+    graphId.value = id;
+    emit('loading', true);
+    try {
+        await fetchGraphData();
+        afterGraphLoaded();
+    } catch (e) {
+        console.error("Load failed", e);
     } finally {
         emit('loading', false);
     }
@@ -447,131 +707,43 @@ const runAlgorithm = async (algo, explicitSourceId, explicitTargetId) => {
 const clearGraph = async () => {
     nodes.value = [];
     edges.value = [];
-    pathNodeIds.value = [];
     selectedNodeId.value = null;
-    lastExecutionTime.value = null;
+    view.value = { kind: 'none' };
     camera.value = { x: 0, y: 0, zoom: 1 };
     requestRedraw();
     await createGraph();
+    emitGraphUpdated();
 };
 
-const resetView = () => {
-    camera.value = { x: 0, y: 0, zoom: 1 };
-    requestRedraw();
-};
-
-const scatterNodes = (serverNodes) => {
-    const positions = [];
-    const minDistance = 45;
-    const maxAttempts = 500;
-
-    let w = (canvas.value && canvas.value.width > 200) ? canvas.value.width : 800;
-    let h = (canvas.value && canvas.value.height > 200) ? canvas.value.height : 600;
-
-    return serverNodes.map((n) => {
-        let x, y;
-        let attempt = 0;
-        let validPosition = false;
-
-        while (!validPosition && attempt < maxAttempts) {
-            x = 40 + Math.random() * (w - 80);
-            y = 40 + Math.random() * (h - 80);
-
-            validPosition = true;
-            for (const pos of positions) {
-                const dx = x - pos.x;
-                const dy = y - pos.y;
-                if (Math.sqrt(dx * dx + dy * dy) < minDistance) {
-                    validPosition = false;
-                    break;
-                }
-            }
-            attempt++;
-        }
-        positions.push({ x, y });
-
-        return {
-            id: n.id,
-            label: n.id.substring(0, 4),
-            x: x,
-            y: y
-        };
-    });
-};
-
-const seedRandomGraph = async () => {
-    emit('loading', true);
-    try {
-        const response = await axios.post(`${apiBase}/seed/random?nodes=30&edges=60`);
-        graphId.value = response.data.id;
-
-        const nodesReq = await axios.get(`${apiBase}/${graphId.value}/nodes`);
-        const edgesReq = await axios.get(`${apiBase}/${graphId.value}/edges`);
-
-        nodes.value = scatterNodes(nodesReq.data || []);
-        edges.value = (edgesReq.data || []).map(e => ({
-            source: e.sourceId,
-            target: e.targetId,
-            weight: e.weight
-        }));
-
-        pathNodeIds.value = [];
-        selectedNodeId.value = null;
-        lastExecutionTime.value = null;
-        camera.value = { x: 0, y: 0, zoom: 1 };
-
-        requestRedraw();
-        emit('graph-updated', nodes.value);
-    } catch (e) {
-        console.error("Failed to seed graph", e);
-    } finally {
-        emit('loading', false);
-    }
-}
-
-const loadGraphId = async (id) => {
-    graphId.value = id;
-    emit('loading', true);
-    try {
-        const nodesReq = await axios.get(`${apiBase}/${graphId.value}/nodes`);
-        const edgesReq = await axios.get(`${apiBase}/${graphId.value}/edges`);
-
-        nodes.value = scatterNodes(nodesReq.data || []);
-        edges.value = (edgesReq.data || []).map(e => ({
-            source: e.sourceId, target: e.targetId, weight: e.weight
-        }));
-
-        requestRedraw();
-        emit('graph-updated', nodes.value);
-        pathNodeIds.value = [];
-        selectedNodeId.value = null;
-        lastExecutionTime.value = null;
-    } catch (e) {
-        console.error("Load failed", e);
-    } finally {
-        emit('loading', false);
-    }
-}
-
-defineExpose({ runAlgorithm, clearGraph, seedRandomGraph, loadGraphId, resetView, lastExecutionTime, graphId });
+defineExpose({ runAlgorithm, clearGraph, clearResult, seedRandomGraph, loadGraphId, resetView, graphId });
 </script>
 
 <template>
     <div class="canvas-container">
         <canvas
             ref="canvas"
+            aria-label="Graph canvas"
             @mousedown="handleMouseDown"
             @mousemove="handleMouseMove"
             @mouseup="handleMouseUp"
             @mouseleave="handleMouseUp"
             @contextmenu="handleContextMenu"
         ></canvas>
-        <div class="instructions glass-panel">
-            <p><strong>Click empty space</strong> to create nodes.</p>
-            <p><strong>Click a node, then another</strong> to create an edge.</p>
-            <p><strong>Drag a node</strong> to reposition it.</p>
-            <p><strong>Scroll</strong> to zoom. <strong>Ctrl+drag</strong> to pan.</p>
+
+        <div class="zoom-controls">
+            <button class="icon-btn" aria-label="Zoom out" title="Zoom out" @click="zoomOut">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <span class="zoom-pct">{{ zoomPct }}%</span>
+            <button class="icon-btn" aria-label="Zoom in" title="Zoom in" @click="zoomIn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button class="icon-btn" aria-label="Fit graph to screen" title="Fit graph to screen" @click="resetView">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            </button>
         </div>
+
+        <p class="hint">Click to add a node · Click two nodes to connect · Ctrl + drag to pan</p>
     </div>
 </template>
 
@@ -580,29 +752,54 @@ defineExpose({ runAlgorithm, clearGraph, seedRandomGraph, loadGraphId, resetView
     width: 100%;
     height: 100%;
     position: relative;
-    background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
-    border-radius: 16px;
     overflow: hidden;
 }
 
 canvas {
+    display: block;
     width: 100%;
     height: 100%;
     cursor: crosshair;
 }
 
-.instructions {
+.zoom-controls {
     position: absolute;
-    bottom: 20px;
-    left: 20px;
-    text-align: left;
-    padding: 1rem 1.5rem;
-    pointer-events: none;
+    left: 12px;
+    bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
 }
 
-.instructions p {
-    margin: 0.25rem 0;
-    font-size: 0.85rem;
-    color: #cbd5e1;
+.zoom-controls .icon-btn {
+    width: 40px;
+    height: 40px;
+    border: none;
+    background: transparent;
+}
+
+.zoom-pct {
+    min-width: 52px;
+    text-align: center;
+    font: 500 13px var(--font-mono);
+    color: var(--text-2);
+}
+
+.hint {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    margin: 0;
+    padding: 10px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+    pointer-events: none;
 }
 </style>
