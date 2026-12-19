@@ -125,14 +125,13 @@ class LouvainAlgorithmTest {
 
     /** Modularity (resolution 1), counting each stored adjacency entry; self-loops included. */
     static double modularity(AdjacencyListGraph graph, Map<String, String> comm) {
-        boolean directed = graph.isDirected();
         Map<String, Double> kOut = new HashMap<>(), kIn = new HashMap<>();
         double total = 0, inside = 0;
         for (Node node : graph.getNodes()) {
             for (Edge e : graph.getEdges(node.getId())) {
                 String s = e.getSource().getId(), t = e.getTarget().getId();
-                kOut.merge(s, e.getWeight(), Double::sum);
-                kIn.merge(t, e.getWeight(), Double::sum);
+                add(kOut, s, e.getWeight());
+                add(kIn, t, e.getWeight());
                 total += e.getWeight();
                 if (comm.get(s).equals(comm.get(t))) inside += e.getWeight();
             }
@@ -141,14 +140,18 @@ class LouvainAlgorithmTest {
         Map<String, Double> sumOut = new HashMap<>(), sumIn = new HashMap<>();
         for (Node node : graph.getNodes()) {
             String c = comm.get(node.getId());
-            sumOut.merge(c, kOut.getOrDefault(node.getId(), 0.0), Double::sum);
-            sumIn.merge(c, kIn.getOrDefault(node.getId(), 0.0), Double::sum);
+            add(sumOut, c, kOut.getOrDefault(node.getId(), 0.0));
+            add(sumIn, c, kIn.getOrDefault(node.getId(), 0.0));
         }
         // Undirected entries are stored both ways, so total = 2m and kOut = kIn = degree:
         // both cases reduce to inside/total - sum(out_c * in_c) / total^2.
         double expected = 0;
         for (String c : sumOut.keySet()) expected += sumOut.get(c) * sumIn.getOrDefault(c, 0.0);
         return inside / total - expected / (total * total);
+    }
+
+    private static void add(Map<String, Double> map, String key, double delta) {
+        map.put(key, map.getOrDefault(key, 0.0) + delta);
     }
 
     private static void assertLocalOptimum(AdjacencyListGraph graph, Map<String, String> comm, String label) {
