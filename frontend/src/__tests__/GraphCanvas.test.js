@@ -192,6 +192,35 @@ describe('GraphCanvas', () => {
         wrapper.unmount();
     });
 
+    it('places nodes without edges in a row just below the rest of the graph', async () => {
+        // A-B-C connected, D and E isolated; no saved positions, so the canvas lays them out
+        serverNodes = ['A', 'B', 'C', 'D', 'E'].map(id => ({ id, properties: {} }));
+        const chain = [
+            { source: { id: 'A' }, target: { id: 'B' }, weight: 1 },
+            { source: { id: 'B' }, target: { id: 'C' }, weight: 1 },
+        ];
+        axios.get.mockImplementation(async (url) => ({ data: url.endsWith('/nodes') ? serverNodes : chain }));
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+
+        const [nodes] = wrapper.emitted('graph-updated').at(-1);
+        const at = Object.fromEntries(nodes.map(n => [n.id, n]));
+        const connected = ['A', 'B', 'C'].map(id => at[id]);
+        const bottom = Math.max(...connected.map(n => n.y));
+        const left = Math.min(...connected.map(n => n.x));
+        const right = Math.max(...connected.map(n => n.x));
+
+        for (const id of ['D', 'E']) {
+            expect(at[id].y).toBeGreaterThan(bottom);        // below the graph...
+            expect(at[id].y - bottom).toBeLessThan(250);    // ...but right next to it, not flung away
+            expect(at[id].x).toBeGreaterThanOrEqual(left - 1);
+            expect(at[id].x).toBeLessThanOrEqual(Math.max(right, left + 250));
+        }
+        expect(at.D.y).toBe(at.E.y);                         // one row
+        expect(Math.abs(at.D.x - at.E.x)).toBeGreaterThanOrEqual(40); // not overlapping
+        wrapper.unmount();
+    });
+
     it('creates a node on the backend when the canvas is clicked', async () => {
         const wrapper = mount(GraphCanvas);
         await flushPromises();

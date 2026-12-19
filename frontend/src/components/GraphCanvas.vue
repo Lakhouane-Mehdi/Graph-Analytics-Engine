@@ -654,21 +654,35 @@ const runAlgorithm = async (algo, explicitSourceId, explicitTargetId, options = 
 
 // Fruchterman–Reingold force-directed layout: connected nodes pull together,
 // all nodes push apart, so clusters separate and edges cross less.
+// Nodes without edges are left out of it: nothing pulls them back, so the push would fling
+// them far away and "fit to screen" would shrink the real graph. They go in rows below it.
+const ISOLATED_GAP_PX = 48; // centre to centre on screen; nodes are 30 px wide
+
 const forceLayout = (serverNodes, serverEdges) => {
-    const n = serverNodes.length;
     const W = Math.max(600, size.value.w || 800);
     const H = Math.max(450, size.value.h || 600);
-    const k = Math.sqrt((W * H) / Math.max(1, n)) * 0.75;
 
-    const pos = serverNodes.map((_, i) => {
+    const index = new Map(serverNodes.map((node, i) => [node.id, i]));
+    const degree = new Array(serverNodes.length).fill(0);
+    for (const e of serverEdges) {
+        const a = index.get(e.source), b = index.get(e.target);
+        if (a === undefined || b === undefined || a === b) continue;
+        degree[a]++; degree[b]++;
+    }
+    const linked = serverNodes.map((_, i) => i).filter(i => degree[i] > 0);
+    const isolated = serverNodes.map((_, i) => i).filter(i => degree[i] === 0);
+    const local = new Map(linked.map((g, i) => [g, i])); // graph index -> simulation index
+
+    const n = linked.length;
+    const k = Math.sqrt((W * H) / Math.max(1, n)) * 0.75;
+    const pos = linked.map((_, i) => {
         const a = (i / Math.max(1, n)) * Math.PI * 2;
         const rad = Math.min(W, H) * 0.35 * (0.5 + Math.random() * 0.5);
         return { x: W / 2 + Math.cos(a) * rad, y: H / 2 + Math.sin(a) * rad };
     });
-    const index = new Map(serverNodes.map((node, i) => [node.id, i]));
     const links = serverEdges
-        .map(e => [index.get(e.source), index.get(e.target)])
-        .filter(([a, b]) => a !== undefined && b !== undefined);
+        .map(e => [local.get(index.get(e.source)), local.get(index.get(e.target))])
+        .filter(([a, b]) => a !== undefined && b !== undefined && a !== b);
 
     // Repulsion is O(n²) per step, so do fewer steps on big graphs
     const iterations = n > 600 ? 0 : n > 200 ? 60 : 300;
@@ -704,11 +718,35 @@ const forceLayout = (serverNodes, serverEdges) => {
         temp *= 0.97;
     }
 
+    // Rows of isolated nodes, centred under the laid-out graph. Nodes are drawn at a fixed
+    // screen size, so pick the spacing in screen pixels: estimate the zoom "fit to screen"
+    // will choose for the graph and convert.
+    const xs = pos.map(p => p.x), ys = pos.map(p => p.y);
+    const minX = n ? Math.min(...xs) : W / 2, maxX = n ? Math.max(...xs) : W / 2;
+    const maxY = n ? Math.max(...ys) : H / 2 - 100;
+    const minY = n ? Math.min(...ys) : maxY;
+    const viewW = size.value.w || W, viewH = size.value.h || H, pad = 76;
+    const zoom = Math.max(MIN_ZOOM, Math.min(1.5,
+        (viewW - pad * 2) / Math.max(1, maxX - minX),
+        (viewH - pad * 2) / Math.max(1, maxY - minY)));
+    const spacing = ISOLATED_GAP_PX / zoom;
+    const perRow = Math.max(1, Math.floor(Math.max(maxX - minX, 6 * spacing) / spacing) + 1);
+    const centreX = (minX + maxX) / 2;
+    const top = maxY + spacing * 2;
+    const final = new Array(serverNodes.length);
+    linked.forEach((g, i) => { final[g] = pos[i]; });
+    isolated.forEach((g, i) => {
+        const row = Math.floor(i / perRow);
+        const inRow = Math.min(perRow, isolated.length - row * perRow);
+        const col = i % perRow;
+        final[g] = { x: centreX + (col - (inRow - 1) / 2) * spacing, y: top + row * spacing };
+    });
+
     return serverNodes.map((node, i) => ({
         id: node.id,
         label: labelFor(node),
-        x: pos[i].x,
-        y: pos[i].y
+        x: final[i].x,
+        y: final[i].y
     }));
 };
 
