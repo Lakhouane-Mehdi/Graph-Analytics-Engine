@@ -16,7 +16,9 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -141,5 +143,38 @@ class GraphInputTest {
         Files.writeString(Path.of("graph-data", FILE), "{ not json");
         mockMvc.perform(post("/api/graphs/load").param("filename", FILE))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void undirectedEdgesAreListedOnceAcrossPages() throws Exception {
+        String id = createGraph(false);
+        addEdges(id, """
+                [{"source":"A","target":"B","weight":1},
+                 {"source":"A","target":"B","weight":2},
+                 {"source":"C","target":"B","weight":3},
+                 {"source":"C","target":"C","weight":4}]""");
+
+        mockMvc.perform(get("/api/graphs/{id}/edges", id).param("page", "0").param("size", "3"))
+                .andExpect(jsonPath("$", hasSize(3)))
+                .andExpect(jsonPath("$[0].source.id").value("A"))
+                .andExpect(jsonPath("$[0].target.id").value("B"))
+                .andExpect(jsonPath("$[1].weight").value(2.0))
+                .andExpect(jsonPath("$[2].source.id").value("B")) // B was added before C
+                .andExpect(jsonPath("$[2].target.id").value("C"));
+        mockMvc.perform(get("/api/graphs/{id}/edges", id).param("page", "1").param("size", "3"))
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].source.id").value("C"))
+                .andExpect(jsonPath("$[0].target.id").value("C"));
+        mockMvc.perform(get("/api/graphs/{id}/edges", id).param("page", "2").param("size", "3"))
+                .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void directedEdgesAreListedAsStored() throws Exception {
+        String id = createGraph(true);
+        addEdges(id, """
+                [{"source":"A","target":"B"},{"source":"B","target":"A"},{"source":"A","target":"A"}]""");
+        mockMvc.perform(get("/api/graphs/{id}/edges", id))
+                .andExpect(jsonPath("$", hasSize(3)));
     }
 }

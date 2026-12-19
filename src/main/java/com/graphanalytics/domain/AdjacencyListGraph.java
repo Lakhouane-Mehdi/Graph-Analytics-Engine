@@ -217,6 +217,41 @@ public class AdjacencyListGraph implements Graph {
         }
     }
 
+    /** Receives edges from {@link #forEachEdge}; returns false to stop early. */
+    @FunctionalInterface
+    public interface EdgeVisitor {
+        boolean visit(Node source, Node target, double weight);
+    }
+
+    /**
+     * Visits every edge once, in node insertion order, without copying the graph.
+     * A directed edge is visited as stored. An undirected edge is stored in both directions
+     * (a self-loop twice in its own list) but visited once, from the end added first.
+     * The visitor runs under the read lock, so it must not modify the graph.
+     */
+    public void forEachEdge(EdgeVisitor visitor) {
+        lock.readLock().lock();
+        try {
+            for (int v = 0; v < nodes.size(); v++) {
+                Node source = nodes.get(v);
+                if (source == null) continue;
+                int selfLoops = 0;
+                for (int k = 0; k < out.size[v]; k++) {
+                    int w = out.target[v][k];
+                    if (!isDirected) {
+                        if (w < v) continue;                            // listed from w's side
+                        if (w == v && selfLoops++ % 2 == 1) continue;   // second copy of a self-loop
+                    }
+                    if (!visitor.visit(source, nodes.get(w), out.weight[v][k])) {
+                        return;
+                    }
+                }
+            }
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
     @Override
     public long getNodeCount() {
         lock.readLock().lock();

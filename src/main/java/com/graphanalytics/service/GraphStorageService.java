@@ -3,7 +3,6 @@ package com.graphanalytics.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.domain.GraphSnapshot;
 import com.graphanalytics.domain.Node;
 import org.springframework.stereotype.Service;
 
@@ -61,9 +60,8 @@ public class GraphStorageService {
         GraphExportDto dto = new GraphExportDto();
         dto.setDirected(graph.isDirected());
 
-        GraphSnapshot g = graph.snapshot();
         List<NodeDto> nodes = new ArrayList<>();
-        for (Node node : g.nodes) {
+        for (Node node : graph.getNodes()) {
             NodeDto nDto = new NodeDto();
             nDto.setId(node.getId());
             nDto.setProperties(node.getProperties());
@@ -71,24 +69,16 @@ public class GraphStorageService {
         }
         dto.setNodes(nodes);
 
-        // An undirected graph stores each edge in both directions (a self-loop twice in one list),
-        // and loading adds both directions again, so write each undirected edge once.
+        // Each undirected edge once: loading adds both directions again.
         List<GraphService.EdgeDto> edges = new ArrayList<>();
-        for (int v = 0; v < g.n; v++) {
-            int selfLoops = 0;
-            for (int e = g.outStart[v]; e < g.outStart[v + 1]; e++) {
-                int w = g.outTarget[e];
-                if (!g.directed) {
-                    if (w < v) continue;
-                    if (w == v && selfLoops++ % 2 == 1) continue;
-                }
-                GraphService.EdgeDto eDto = new GraphService.EdgeDto();
-                eDto.setSource(g.ids[v]);
-                eDto.setTarget(g.ids[w]);
-                eDto.setWeight(g.outWeight[e]);
-                edges.add(eDto);
-            }
-        }
+        graph.forEachEdge((source, target, weight) -> {
+            GraphService.EdgeDto eDto = new GraphService.EdgeDto();
+            eDto.setSource(source.getId());
+            eDto.setTarget(target.getId());
+            eDto.setWeight(weight);
+            edges.add(eDto);
+            return true;
+        });
         dto.setEdges(edges);
 
         objectMapper.writeValue(filePath.toFile(), dto);

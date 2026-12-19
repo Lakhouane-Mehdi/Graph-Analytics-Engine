@@ -149,14 +149,11 @@ describe('GraphCanvas', () => {
     });
 
     it('uses the lightest of parallel edges for path step weights', async () => {
-        // Two A-B edges (stored both ways, as the backend returns undirected edges) plus B-C
+        // Two A-B edges plus B-C, each listed once as the backend lists undirected edges
         const parallel = [
             { source: { id: 'A' }, target: { id: 'B' }, weight: 5 },
-            { source: { id: 'B' }, target: { id: 'A' }, weight: 5 },
             { source: { id: 'A' }, target: { id: 'B' }, weight: 1 },
-            { source: { id: 'B' }, target: { id: 'A' }, weight: 1 },
             { source: { id: 'B' }, target: { id: 'C' }, weight: 2 },
-            { source: { id: 'C' }, target: { id: 'B' }, weight: 2 },
         ];
         serverNodes = [{ id: 'A', properties: {} }, { id: 'B', properties: {} }, { id: 'C', properties: {} }];
         axios.get.mockImplementation(async (url) => ({ data: url.endsWith('/nodes') ? serverNodes : parallel }));
@@ -165,13 +162,13 @@ describe('GraphCanvas', () => {
         expect(wrapper.emitted('graph-updated').at(-1)[1].edgeCount).toBe(2); // one line per pair
 
         axios.post.mockImplementation(async (url) => url.includes('dijkstra')
-            ? { data: { result: { pathNodeIds: ['A', 'B', 'C'], totalCost: 3 }, executionTimeMs: 0 } }
+            ? { data: { result: { pathNodeIds: ['C', 'B', 'A'], totalCost: 3 }, executionTimeMs: 0 } }
             : { data: {} });
-        await wrapper.vm.runAlgorithm('dijkstra', 'A', 'C');
+        await wrapper.vm.runAlgorithm('dijkstra', 'C', 'A');
         await flushPromises();
 
         const done = wrapper.emitted('algorithm-complete').at(-1)[0];
-        expect(done.steps.map(s => s.weight)).toEqual([null, 1, 2]);
+        expect(done.steps.map(s => s.weight)).toEqual([null, 2, 1]); // C->B->A, against the listed direction
         wrapper.unmount();
     });
 

@@ -268,13 +268,20 @@ public class GraphService {
                 .toList();
     }
 
+    /** One page of edges; an undirected edge is listed once (see AdjacencyListGraph#forEachEdge). */
     public List<com.graphanalytics.domain.Edge> getEdgesPaginated(String graphId, int page, int size) {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        return graph.getNodes().stream()
-                .flatMap(node -> graph.getEdges(node.getId()).stream())
-                .skip((long) page * size)
-                .limit(size)
-                .toList();
+        long skip = (long) page * size;
+        List<com.graphanalytics.domain.Edge> result = new java.util.ArrayList<>(size);
+        long[] seen = {0};
+        // Walks the edges in place and builds objects only for this page.
+        graph.forEachEdge((source, target, weight) -> {
+            if (seen[0]++ >= skip) {
+                result.add(new com.graphanalytics.domain.Edge(source, target, weight));
+            }
+            return result.size() < size;
+        });
+        return result;
     }
 
     public static class NodeDto {

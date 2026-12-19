@@ -718,8 +718,8 @@ const fetchAllPages = async (resource) => {
 };
 
 // Backend edges look like { source: { id, ... }, target: { id, ... }, weight }.
-// Undirected graphs store each edge in both directions; edges are drawn without
-// arrowheads, so keep only one line per node pair.
+// The API lists an undirected edge once; edges are drawn without arrowheads, so keep
+// only one line per node pair (A->B and B->A in a directed graph share it too).
 /** One drawn line per node pair, showing the lightest of any parallel edges; fills minWeights. */
 const toCanvasEdges = (serverEdges) => {
     minWeights = new Map();
