@@ -6,13 +6,13 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class GraphServiceLimitsTest {
+class GraphRegistryTest {
 
     private final AtomicLong now = new AtomicLong(1_000);
 
     @Test
     void dropsLeastRecentlyUsedBeyondMaxCount() {
-        GraphService service = new GraphService(2, 0, now::get);
+        GraphRegistry service = new GraphRegistry(2, 0, now::get);
 
         String a = service.createGraph(false);
         now.addAndGet(10);
@@ -30,7 +30,7 @@ class GraphServiceLimitsTest {
 
     @Test
     void dropsIdleGraphsWhenANewOneIsCreated() {
-        GraphService service = new GraphService(100, 60_000, now::get);
+        GraphRegistry service = new GraphRegistry(100, 60_000, now::get);
 
         String old = service.createGraph(false);
         now.addAndGet(30_000);
@@ -45,7 +45,7 @@ class GraphServiceLimitsTest {
 
     @Test
     void deleteRemovesGraph() {
-        GraphService service = new GraphService(10, 0, now::get);
+        GraphRegistry service = new GraphRegistry(10, 0, now::get);
         String id = service.createGraph(true);
 
         assertTrue(service.deleteGraph(id));

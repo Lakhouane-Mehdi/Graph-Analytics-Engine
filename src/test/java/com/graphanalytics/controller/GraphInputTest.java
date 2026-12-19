@@ -2,7 +2,7 @@ package com.graphanalytics.controller;
 
 import tools.jackson.databind.ObjectMapper;
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.service.GraphService;
+import com.graphanalytics.service.GraphRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,7 +38,7 @@ class GraphInputTest {
     private ObjectMapper objectMapper;
 
     @Autowired
-    private GraphService graphService;
+    private GraphRegistry registry;
 
     @AfterEach
     void deleteFile() throws Exception {
@@ -69,7 +69,7 @@ class GraphInputTest {
     }
 
     private AdjacencyListGraph graph(String id) {
-        AdjacencyListGraph graph = graphService.getGraph(id);
+        AdjacencyListGraph graph = registry.getGraph(id);
         assertNotNull(graph);
         return graph;
     }

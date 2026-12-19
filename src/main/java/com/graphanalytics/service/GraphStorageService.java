@@ -23,9 +23,11 @@ public class GraphStorageService {
     private static final Path STORAGE_DIR = Paths.get("graph-data").toAbsolutePath().normalize();
 
     private final ObjectMapper objectMapper;
+    private final GraphRegistry registry;
     private final GraphService graphService;
 
-    public GraphStorageService(ObjectMapper objectMapper, GraphService graphService) {
+    public GraphStorageService(ObjectMapper objectMapper, GraphRegistry registry, GraphService graphService) {
+        this.registry = registry;
         this.objectMapper = objectMapper;
         this.graphService = graphService;
     }
@@ -51,7 +53,7 @@ public class GraphStorageService {
     }
 
     public void saveGraphToFile(String graphId, String filename) throws IOException {
-        AdjacencyListGraph graph = graphService.getGraph(graphId);
+        AdjacencyListGraph graph = registry.getGraph(graphId);
         if (graph == null) {
             throw new IllegalArgumentException("Graph not found: " + graphId);
         }
@@ -120,8 +122,8 @@ public class GraphStorageService {
         }
         graphService.checkSize(ids.size(), dto.getEdges() == null ? 0 : dto.getEdges().size());
 
-        String newGraphId = graphService.createGraph(dto.isDirected());
-        AdjacencyListGraph newGraph = graphService.getGraph(newGraphId);
+        String newGraphId = registry.createGraph(dto.isDirected());
+        AdjacencyListGraph newGraph = registry.getGraph(newGraphId);
         if (newGraph == null) {
             throw new IllegalStateException("Failed to create graph.");
         }

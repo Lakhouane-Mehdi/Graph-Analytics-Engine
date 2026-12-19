@@ -7,6 +7,8 @@ import com.graphanalytics.api.NodeDto;
 import com.graphanalytics.algorithm.PathResult;
 import com.graphanalytics.domain.Edge;
 import com.graphanalytics.domain.Node;
+import com.graphanalytics.service.AlgorithmService;
+import com.graphanalytics.service.GraphRegistry;
 import com.graphanalytics.service.GraphService;
 import com.graphanalytics.service.GraphStorageService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -26,10 +28,15 @@ public class GraphController {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(GraphController.class);
 
+    private final GraphRegistry registry;
     private final GraphService graphService;
+    private final AlgorithmService algorithmService;
     private final GraphStorageService graphStorageService;
 
-    public GraphController(GraphService graphService, GraphStorageService graphStorageService) {
+    public GraphController(GraphRegistry registry, GraphService graphService, AlgorithmService algorithmService,
+                           GraphStorageService graphStorageService) {
+        this.registry = registry;
+        this.algorithmService = algorithmService;
         this.graphService = graphService;
         this.graphStorageService = graphStorageService;
     }
@@ -39,7 +46,7 @@ public class GraphController {
     @Tag(name = "Graph Management")
     @PostMapping
     public ResponseEntity<GraphCreatedResponse> createGraph(@RequestParam(defaultValue = "false") boolean directed) {
-        String id = graphService.createGraph(directed);
+        String id = registry.createGraph(directed);
         return ResponseEntity.ok(new GraphCreatedResponse(id, directed));
     }
 
@@ -49,7 +56,7 @@ public class GraphController {
     @Tag(name = "Graph Management")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteGraph(@PathVariable String id) {
-        return graphService.deleteGraph(id)
+        return registry.deleteGraph(id)
                 ? ResponseEntity.noContent().build()
                 : ResponseEntity.notFound().build();
     }
@@ -137,7 +144,7 @@ public class GraphController {
             throw new IllegalArgumentException("Max iterations must be between 1 and 10000.");
         }
         long start = System.currentTimeMillis();
-        Map<String, Double> result = graphService.runPageRank(id, dampingFactor, maxIterations);
+        Map<String, Double> result = algorithmService.runPageRank(id, dampingFactor, maxIterations);
         return ResponseEntity.ok(new AlgorithmResultWrapper<>(result, System.currentTimeMillis() - start));
     }
 
@@ -149,7 +156,7 @@ public class GraphController {
             @RequestParam String source,
             @RequestParam String target) {
         long start = System.currentTimeMillis();
-        PathResult result = graphService.runDijkstra(id, source, target);
+        PathResult result = algorithmService.runDijkstra(id, source, target);
         return ResponseEntity.ok(new AlgorithmResultWrapper<>(result, System.currentTimeMillis() - start));
     }
 
@@ -161,7 +168,7 @@ public class GraphController {
             @RequestParam String source,
             @RequestParam String target) {
         long start = System.currentTimeMillis();
-        PathResult result = graphService.runAStar(id, source, target);
+        PathResult result = algorithmService.runAStar(id, source, target);
         return ResponseEntity.ok(new AlgorithmResultWrapper<>(result, System.currentTimeMillis() - start));
     }
 
@@ -170,7 +177,7 @@ public class GraphController {
     @PostMapping("/{id}/algorithms/community/louvain")
     public ResponseEntity<AlgorithmResultWrapper<Map<String, String>>> runLouvain(@PathVariable String id) {
         long start = System.currentTimeMillis();
-        Map<String, String> result = graphService.runLouvain(id);
+        Map<String, String> result = algorithmService.runLouvain(id);
         return ResponseEntity.ok(new AlgorithmResultWrapper<>(result, System.currentTimeMillis() - start));
     }
 
@@ -180,7 +187,7 @@ public class GraphController {
     public ResponseEntity<AlgorithmResultWrapper<List<String>>> runBfs(
             @PathVariable String id, @RequestParam String source) {
         long start = System.currentTimeMillis();
-        List<String> result = graphService.runBfs(id, source);
+        List<String> result = algorithmService.runBfs(id, source);
         return ResponseEntity.ok(new AlgorithmResultWrapper<>(result, System.currentTimeMillis() - start));
     }
 
@@ -190,7 +197,7 @@ public class GraphController {
     public ResponseEntity<AlgorithmResultWrapper<List<String>>> runDfs(
             @PathVariable String id, @RequestParam String source) {
         long start = System.currentTimeMillis();
-        List<String> result = graphService.runDfs(id, source);
+        List<String> result = algorithmService.runDfs(id, source);
         return ResponseEntity.ok(new AlgorithmResultWrapper<>(result, System.currentTimeMillis() - start));
     }
 
@@ -199,7 +206,7 @@ public class GraphController {
     @PostMapping("/{id}/algorithms/centrality/closeness")
     public ResponseEntity<AlgorithmResultWrapper<Map<String, Double>>> runClosenessCentrality(@PathVariable String id) {
         long start = System.currentTimeMillis();
-        Map<String, Double> result = graphService.runClosenessCentrality(id);
+        Map<String, Double> result = algorithmService.runClosenessCentrality(id);
         return ResponseEntity.ok(new AlgorithmResultWrapper<>(result, System.currentTimeMillis() - start));
     }
 
@@ -210,7 +217,7 @@ public class GraphController {
             @PathVariable String id,
             @RequestParam(defaultValue = "false") boolean weighted) {
         long start = System.currentTimeMillis();
-        Map<String, Double> result = graphService.runBetweennessCentrality(id, weighted);
+        Map<String, Double> result = algorithmService.runBetweennessCentrality(id, weighted);
         return ResponseEntity.ok(new AlgorithmResultWrapper<>(result, System.currentTimeMillis() - start));
     }
 
@@ -237,7 +244,7 @@ public class GraphController {
     public ResponseEntity<?> loadGraph(@RequestParam String filename) {
         try {
             String newId = graphStorageService.loadGraphFromFile(filename);
-            return ResponseEntity.ok(new GraphCreatedResponse(newId, graphService.isDirected(newId)));
+            return ResponseEntity.ok(new GraphCreatedResponse(newId, registry.isDirected(newId)));
         } catch (IOException e) {
             log.error("Loading graph from {} failed", filename, e);
             return ResponseEntity.internalServerError().body("Could not read the file on the server.");

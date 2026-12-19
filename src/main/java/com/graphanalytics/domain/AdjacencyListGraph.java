@@ -18,7 +18,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * <p>All access goes through a read/write lock, so API threads and algorithm threads can share
  * one graph.
  */
-public class AdjacencyListGraph implements Graph {
+public class AdjacencyListGraph {
 
     private static final int[] NO_INTS = new int[0];
     private static final double[] NO_DOUBLES = new double[0];
@@ -41,7 +41,6 @@ public class AdjacencyListGraph implements Graph {
 
     // ---------- writes ----------
 
-    @Override
     public void addNode(Node node) {
         lock.writeLock().lock();
         try {
@@ -64,7 +63,6 @@ public class AdjacencyListGraph implements Graph {
      * Adds a one-way edge. In an undirected graph there is no such thing, so this adds the edge
      * in both directions, like {@link #addUndirectedEdge}.
      */
-    @Override
     public void addEdge(String sourceId, String targetId, double weight) {
         lock.writeLock().lock();
         try {
@@ -82,7 +80,6 @@ public class AdjacencyListGraph implements Graph {
         }
     }
 
-    @Override
     public void addUndirectedEdge(String sourceId, String targetId, double weight) {
         lock.writeLock().lock();
         try {
@@ -99,7 +96,6 @@ public class AdjacencyListGraph implements Graph {
         }
     }
 
-    @Override
     public boolean removeNode(String nodeId) {
         lock.writeLock().lock();
         try {
@@ -128,7 +124,6 @@ public class AdjacencyListGraph implements Graph {
     }
 
     /** Removes every edge from source to target (both directions in an undirected graph). */
-    @Override
     public boolean removeEdge(String sourceId, String targetId) {
         lock.writeLock().lock();
         try {
@@ -151,7 +146,6 @@ public class AdjacencyListGraph implements Graph {
 
     // ---------- reads ----------
 
-    @Override
     public Optional<Node> getNode(String id) {
         lock.readLock().lock();
         try {
@@ -163,7 +157,6 @@ public class AdjacencyListGraph implements Graph {
     }
 
     /** Live nodes in insertion order (a copy). */
-    @Override
     public Collection<Node> getNodes() {
         lock.readLock().lock();
         try {
@@ -178,7 +171,6 @@ public class AdjacencyListGraph implements Graph {
     }
 
     /** Outgoing edges of a node, in the order they were added (a copy). */
-    @Override
     public List<Edge> getEdges(String nodeId) {
         lock.readLock().lock();
         try {
@@ -252,7 +244,6 @@ public class AdjacencyListGraph implements Graph {
         }
     }
 
-    @Override
     public long getNodeCount() {
         lock.readLock().lock();
         try {
@@ -263,7 +254,6 @@ public class AdjacencyListGraph implements Graph {
     }
 
     /** Number of stored adjacency entries (an undirected edge counts twice). */
-    @Override
     public long getEdgeCount() {
         lock.readLock().lock();
         try {

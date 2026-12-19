@@ -1,71 +1,29 @@
 package com.graphanalytics.service;
 
-import com.graphanalytics.algorithm.*;
 import com.graphanalytics.api.EdgeDto;
 import com.graphanalytics.api.NodeDto;
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.domain.GraphSnapshot;
 import com.graphanalytics.domain.Node;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.LongSupplier;
 
+/** Builds and edits graphs: seeding, nodes, edges, paging and the per-graph size limits. */
 @Service
 public class GraphService {
 
-    /** A stored graph plus the last time anyone used it, for idle expiry and LRU eviction. */
-    private static final class Entry {
-        final AdjacencyListGraph graph;
-        volatile long lastAccess;
-
-        Entry(AdjacencyListGraph graph, long now) {
-            this.graph = graph;
-            this.lastAccess = now;
-        }
-    }
-
-    private final Map<String, Entry> graphs = new ConcurrentHashMap<>();
-    private final int maxGraphs;
-    private final long idleTtlMillis;
-    private final LongSupplier clock;
-    /** Time limit and concurrency cap for PageRank, Louvain, closeness and betweenness. */
-    private final AlgorithmGate gate;
+    private final GraphRegistry registry;
     /** Most nodes and edges one graph may hold, however many requests build it. */
     private final int maxNodes;
     private final long maxEdges;
 
     @Autowired
-    public GraphService(@Value("${app.graphs.max-count:100}") int maxGraphs,
-                        @Value("${app.graphs.idle-ttl-minutes:60}") long idleTtlMinutes,
-                        @Value("${app.algorithms.time-limit:30s}") Duration timeLimit,
-                        @Value("${app.algorithms.max-concurrent:2}") int maxConcurrent,
-                        @Value("${app.algorithms.queue-wait:5s}") Duration queueWait,
+    public GraphService(GraphRegistry registry,
                         @Value("${app.graphs.max-nodes:100000}") int maxNodes,
                         @Value("${app.graphs.max-edges:500000}") long maxEdges) {
-        this(maxGraphs, Duration.ofMinutes(idleTtlMinutes).toMillis(), System::currentTimeMillis,
-                new AlgorithmGate(timeLimit, maxConcurrent, queueWait), maxNodes, maxEdges);
-    }
-
-    GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock) {
-        this(maxGraphs, idleTtlMillis, clock, AlgorithmGate.UNLIMITED, Integer.MAX_VALUE, Long.MAX_VALUE);
-    }
-
-    GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock, AlgorithmGate gate,
-                 int maxNodes, long maxEdges) {
-        if (maxGraphs < 1) {
-            throw new IllegalArgumentException("app.graphs.max-count must be at least 1.");
-        }
-        this.maxGraphs = maxGraphs;
-        this.idleTtlMillis = idleTtlMillis;
-        this.clock = clock;
-        this.gate = gate;
+        this.registry = registry;
         this.maxNodes = maxNodes;
         this.maxEdges = maxEdges;
     }
@@ -97,55 +55,17 @@ public class GraphService {
         return ids.stream().distinct().filter(id -> graph.getNode(id).isEmpty()).count();
     }
 
-    public String createGraph(boolean isDirected) {
-        String id = UUID.randomUUID().toString();
-        graphs.put(id, new Entry(new AdjacencyListGraph(isDirected), clock.getAsLong()));
-        evict(id);
-        return id;
-    }
 
-    /** Removes a graph. Returns false if it did not exist. */
-    public boolean deleteGraph(String id) {
-        return graphs.remove(id) != null;
-    }
 
-    public int graphCount() {
-        return graphs.size();
-    }
 
-    /**
-     * Drops graphs idle longer than the TTL, then the least recently used ones
-     * until at most maxGraphs remain. The graph just created is never dropped.
-     */
-    private synchronized void evict(String keepId) {
-        long now = clock.getAsLong();
-        if (idleTtlMillis > 0) {
-            graphs.entrySet().removeIf(e ->
-                    !e.getKey().equals(keepId) && now - e.getValue().lastAccess > idleTtlMillis);
-        }
-        while (graphs.size() > maxGraphs) {
-            String oldest = null;
-            long oldestAccess = Long.MAX_VALUE;
-            for (Map.Entry<String, Entry> e : graphs.entrySet()) {
-                if (!e.getKey().equals(keepId) && e.getValue().lastAccess < oldestAccess) {
-                    oldest = e.getKey();
-                    oldestAccess = e.getValue().lastAccess;
-                }
-            }
-            if (oldest == null) {
-                break;
-            }
-            graphs.remove(oldest);
-        }
-    }
 
     public String seedRandomGraph(boolean isDirected, int numNodes, int numEdges) {
         checkSize(numNodes, numEdges);
         if (numNodes < 2 && numEdges > 0) {
             throw new IllegalArgumentException("Random edges need at least 2 nodes.");
         }
-        String id = createGraph(isDirected);
-        AdjacencyListGraph graph = getGraphOrThrow(id);
+        String id = registry.createGraph(isDirected);
+        AdjacencyListGraph graph = registry.getOrThrow(id);
 
         List<String> nodeIds = new java.util.ArrayList<>();
         for (int i = 0; i < numNodes; i++) {
@@ -185,7 +105,7 @@ public class GraphService {
     }
 
     public void addEdges(String graphId, List<EdgeDto> edges) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
+        AdjacencyListGraph graph = registry.getOrThrow(graphId);
         validateEdges(edges);
         List<String> endpoints = new java.util.ArrayList<>(edges.size() * 2);
         for (EdgeDto edge : edges) {
@@ -216,7 +136,7 @@ public class GraphService {
      * Validates the whole batch before changing anything.
      */
     public void upsertNodes(String graphId, List<NodeDto> nodes) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
+        AdjacencyListGraph graph = registry.getOrThrow(graphId);
 
         for (NodeDto dto : nodes) {
             if (dto == null || dto.getId() == null || dto.getId().isBlank()) {
@@ -235,82 +155,11 @@ public class GraphService {
         }
     }
 
-    public AdjacencyListGraph getGraph(String id) {
-        Entry entry = graphs.get(id);
-        if (entry == null) {
-            return null;
-        }
-        entry.lastAccess = clock.getAsLong();
-        return entry.graph;
-    }
 
-    public boolean isDirected(String id) {
-        return getGraphOrThrow(id).isDirected();
-    }
 
-    private AdjacencyListGraph getGraphOrThrow(String id) {
-        AdjacencyListGraph graph = getGraph(id);
-        if (graph == null) {
-            throw new IllegalArgumentException("Graph not found: " + id);
-        }
-        return graph;
-    }
-
-    /** One frozen copy per request: it is checked and then run on, with nothing in between. */
-    private GraphSnapshot snapshotOf(String graphId) {
-        GraphSnapshot g = getGraphOrThrow(graphId).snapshot();
-        GraphValidator.validateNotEmpty(g);
-        return g;
-    }
-
-    /** Same, for algorithms that need non-negative weights (Dijkstra distances, modularity). */
-    private GraphSnapshot nonNegativeSnapshotOf(String graphId) {
-        GraphSnapshot g = snapshotOf(graphId);
-        GraphValidator.validateNoNegativeWeights(g);
-        return g;
-    }
-
-    public Map<String, Double> runPageRank(String graphId, Double dampingFactor, Integer maxIterations) {
-        GraphSnapshot g = snapshotOf(graphId);
-        double damping = dampingFactor != null ? dampingFactor : 0.85;
-        int iterations = maxIterations != null ? maxIterations : 100;
-        return gate.run(deadline -> new PageRankAlgorithm(damping, iterations, 1e-6, deadline).execute(g));
-    }
-
-    public PathResult runDijkstra(String graphId, String sourceId, String targetId) {
-        return new DijkstraAlgorithm(sourceId, targetId).execute(nonNegativeSnapshotOf(graphId));
-    }
-
-    public PathResult runAStar(String graphId, String sourceId, String targetId) {
-        GraphSnapshot g = nonNegativeSnapshotOf(graphId);
-        return new AStarAlgorithm(sourceId, targetId, EuclideanHeuristic.admissibleFor(g)).execute(g);
-    }
-
-    public Map<String, String> runLouvain(String graphId) {
-        GraphSnapshot g = nonNegativeSnapshotOf(graphId);
-        return gate.run(deadline -> new LouvainAlgorithm(1.0, 100, deadline).execute(g));
-    }
-
-    public List<String> runBfs(String graphId, String sourceId) {
-        return new BfsAlgorithm(sourceId).execute(snapshotOf(graphId));
-    }
-
-    public List<String> runDfs(String graphId, String sourceId) {
-        return new DfsAlgorithm(sourceId).execute(snapshotOf(graphId));
-    }
-
-    public Map<String, Double> runClosenessCentrality(String graphId) {
-        GraphSnapshot g = nonNegativeSnapshotOf(graphId);
-        return gate.run(deadline -> new ClosenessCentralityAlgorithm(deadline).execute(g));
-    }
-
-    public Map<String, Double> runBetweennessCentrality(String graphId, boolean isWeighted) {
-        GraphSnapshot g = isWeighted ? nonNegativeSnapshotOf(graphId) : snapshotOf(graphId);
-        return gate.run(deadline -> new BetweennessCentralityAlgorithm(isWeighted, deadline).execute(g));
-    }
 
     public List<Node> getNodesPaginated(String graphId, int page, int size) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
+        AdjacencyListGraph graph = registry.getOrThrow(graphId);
         return graph.getNodes().stream()
                 .skip((long) page * size)
                 .limit(size)
@@ -319,7 +168,7 @@ public class GraphService {
 
     /** One page of edges; an undirected edge is listed once (see AdjacencyListGraph#forEachEdge). */
     public List<com.graphanalytics.domain.Edge> getEdgesPaginated(String graphId, int page, int size) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
+        AdjacencyListGraph graph = registry.getOrThrow(graphId);
         long skip = (long) page * size;
         List<com.graphanalytics.domain.Edge> result = new java.util.ArrayList<>(size);
         long[] seen = {0};
