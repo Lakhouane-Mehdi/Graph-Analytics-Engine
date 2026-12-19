@@ -5,11 +5,13 @@ draws the graph and highlights each result on it.
 
 Made and developed by **Mehdi Lakhouane**.
 
-![Shortest path from N1 to N4, with edge weights and running totals](docs/screenshots/shortest-path.png)
+![Shortest path from N0 to N20, with edge weights and running totals](docs/screenshots/shortest-path.png)
 
-| Communities | PageRank | Closeness centrality |
-|---|---|---|
-| ![Multi-level Louvain communities, one colour each](docs/screenshots/communities.png) | ![PageRank scores as node size](docs/screenshots/pagerank.png) | ![Closeness centrality scores as node size](docs/screenshots/centrality.png) |
+| Communities | PageRank |
+|---|---|
+| ![Multi-level Louvain communities, one colour each](docs/screenshots/communities.png) | ![PageRank scores as node size](docs/screenshots/pagerank.png) |
+| **Closeness centrality** | **Directed graph** |
+| ![Closeness centrality scores as node size](docs/screenshots/centrality.png) | ![Shortest path on a directed graph, following the arrows](docs/screenshots/directed.png) |
 
 ## Algorithms
 
