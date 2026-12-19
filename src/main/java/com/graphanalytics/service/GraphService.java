@@ -138,6 +138,9 @@ public class GraphService {
 
     public String seedRandomGraph(boolean isDirected, int numNodes, int numEdges) {
         checkSize(numNodes, numEdges);
+        if (numNodes < 2 && numEdges > 0) {
+            throw new IllegalArgumentException("Random edges need at least 2 nodes.");
+        }
         String id = createGraph(isDirected);
         AdjacencyListGraph graph = getGraphOrThrow(id);
 
@@ -150,16 +153,16 @@ public class GraphService {
 
         java.util.Random rand = new java.util.Random();
         for (int i = 0; i < numEdges; i++) {
-            String source = nodeIds.get(rand.nextInt(numNodes));
-            String target = nodeIds.get(rand.nextInt(numNodes));
-            // Only add edge if it's not a self-loop
-            if (!source.equals(target)) {
-                double weight = Math.round(rand.nextDouble() * 10.0 * 100.0) / 100.0;
-                if (isDirected) {
-                    graph.addEdge(source, target, weight);
-                } else {
-                    graph.addUndirectedEdge(source, target, weight);
-                }
+            // Pick the target among the other nodes, so there are no self-loops and every
+            // edge asked for is made (dropping self-loops used to lose about 1 in numNodes).
+            int s = rand.nextInt(numNodes);
+            int t = rand.nextInt(numNodes - 1);
+            if (t >= s) t++;
+            double weight = Math.round(rand.nextDouble() * 10.0 * 100.0) / 100.0;
+            if (isDirected) {
+                graph.addEdge(nodeIds.get(s), nodeIds.get(t), weight);
+            } else {
+                graph.addUndirectedEdge(nodeIds.get(s), nodeIds.get(t), weight);
             }
         }
         return id;

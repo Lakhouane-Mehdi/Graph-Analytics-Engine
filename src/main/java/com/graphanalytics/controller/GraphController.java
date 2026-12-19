@@ -127,7 +127,8 @@ public class GraphController {
             @PathVariable String id,
             @Parameter(description = "Damping factor (0.0-1.0)") @RequestParam(required = false) Double dampingFactor,
             @Parameter(description = "Max iterations (1-10000)") @RequestParam(required = false) Integer maxIterations) {
-        if (dampingFactor != null && (dampingFactor < 0.0 || dampingFactor > 1.0)) {
+        // Written as "not inside" so NaN, which fails every comparison, is refused too.
+        if (dampingFactor != null && !(dampingFactor >= 0.0 && dampingFactor <= 1.0)) {
             throw new IllegalArgumentException("Damping factor must be between 0.0 and 1.0.");
         }
         if (maxIterations != null && (maxIterations < 1 || maxIterations > 10000)) {

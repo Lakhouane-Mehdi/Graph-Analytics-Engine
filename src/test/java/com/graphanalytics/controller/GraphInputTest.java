@@ -214,4 +214,28 @@ class GraphInputTest {
                 .andReturn().getResponse().getContentAsString();
         objectMapper.readTree(body); // and the whole body is valid JSON
     }
+
+    @Test
+    void pageRankRejectsNaNDamping() throws Exception {
+        String id = createGraph(false);
+        addEdges(id, "[{\"source\":\"A\",\"target\":\"B\"}]");
+        // NaN < 0 and NaN > 1 are both false, so a plain range check lets it through.
+        mockMvc.perform(post("/api/graphs/{id}/algorithms/pagerank", id).param("dampingFactor", "NaN"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void seedMakesExactlyTheEdgesAskedFor() throws Exception {
+        // With 2 nodes half the random picks used to be self-loops, which were dropped.
+        String body = mockMvc.perform(post("/api/graphs/seed/random")
+                        .param("nodes", "2").param("edges", "40"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String id = objectMapper.readTree(body).get("id").asString();
+        mockMvc.perform(get("/api/graphs/{id}/edges", id).param("size", "1000"))
+                .andExpect(jsonPath("$", hasSize(40)));
+
+        mockMvc.perform(post("/api/graphs/seed/random").param("nodes", "1").param("edges", "3"))
+                .andExpect(status().isBadRequest());
+    }
 }
