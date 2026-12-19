@@ -7,6 +7,7 @@ vi.mock('axios', () => ({
     default: {
         post: vi.fn(),
         get: vi.fn(),
+        delete: vi.fn(),
     }
 }));
 
@@ -21,6 +22,8 @@ describe('GraphCanvas', () => {
         serverNodes = [{ id: 'A', properties: {} }, { id: 'B', properties: {} }];
         axios.post.mockReset();
         axios.get.mockReset();
+        axios.delete.mockReset();
+        axios.delete.mockResolvedValue({});
         axios.post.mockImplementation(async (url) =>
             url.includes('/seed/random') || url.endsWith('/load') ? { data: { id: 'g1' } } : { data: {} });
         axios.get.mockImplementation(async (url) =>
@@ -94,6 +97,31 @@ describe('GraphCanvas', () => {
         expect(calls).toHaveLength(1);
         expect(calls[0][1]).toHaveLength(1);
         expect(calls[0][1][0].properties).toEqual({ x: expect.any(Number), y: expect.any(Number), label: 'N0' });
+        wrapper.unmount();
+    });
+
+    it('deletes the previous graph on the backend when switching graphs', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+        expect(axios.delete).not.toHaveBeenCalled();
+
+        await wrapper.vm.loadGraphId('g2');
+        await flushPromises();
+
+        expect(axios.delete).toHaveBeenCalledTimes(1);
+        expect(axios.delete.mock.calls[0][0]).toMatch(/\/g1$/);
+        wrapper.unmount();
+    });
+
+    it('releases the current graph when the page is closed', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({});
+        vi.stubGlobal('fetch', fetchMock);
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+
+        window.dispatchEvent(new Event('pagehide'));
+
+        expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/g1$/), { method: 'DELETE', keepalive: true });
         wrapper.unmount();
     });
 });

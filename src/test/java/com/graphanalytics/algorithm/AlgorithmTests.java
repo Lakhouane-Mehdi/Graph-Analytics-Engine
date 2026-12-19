@@ -192,6 +192,37 @@ class AlgorithmTests {
     }
 
     @Test
+    void testDfsGoesDeepBeforeWide() {
+        // A -> B -> D, A -> C: recursive DFS order is A, B, D, C
+        AdjacencyListGraph graph = new AdjacencyListGraph(true);
+        for (String id : List.of("A", "B", "C", "D")) {
+            graph.addNode(new Node(id));
+        }
+        graph.addEdge("A", "B", 1.0);
+        graph.addEdge("A", "C", 1.0);
+        graph.addEdge("B", "D", 1.0);
+
+        assertEquals(List.of("A", "B", "D", "C"), new DfsAlgorithm("A").execute(graph));
+    }
+
+    @Test
+    void testDfsHandlesVeryLongChainWithoutStackOverflow() {
+        int n = 200_000;
+        AdjacencyListGraph graph = new AdjacencyListGraph(true);
+        for (int i = 0; i < n; i++) {
+            graph.addNode(new Node("N" + i));
+        }
+        for (int i = 0; i < n - 1; i++) {
+            graph.addEdge("N" + i, "N" + (i + 1), 1.0);
+        }
+
+        List<String> result = new DfsAlgorithm("N0").execute(graph);
+
+        assertEquals(n, result.size());
+        assertEquals("N" + (n - 1), result.get(n - 1));
+    }
+
+    @Test
     void testLouvain() {
         AdjacencyListGraph graph = new AdjacencyListGraph(false);
         graph.addNode(new Node("A"));

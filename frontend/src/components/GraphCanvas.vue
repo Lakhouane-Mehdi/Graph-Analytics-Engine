@@ -100,9 +100,30 @@ const emitGraphUpdated = () => {
     emit('graph-updated', nodes.value, { edgeCount: edges.value.length, directed: isDirected.value });
 };
 
+// The backend keeps every graph in memory, so free the one we leave behind.
+const deleteGraph = (id) => {
+    if (!id) return;
+    axios.delete(`${apiBase}/${id}`).catch(() => { /* already gone or backend down */ });
+};
+
+const switchGraph = (id) => {
+    const previous = graphId.value;
+    graphId.value = id;
+    if (previous && previous !== id) deleteGraph(previous);
+};
+
+// Closing the tab can't wait for axios; a keepalive fetch survives unload.
+const releaseGraphOnUnload = () => {
+    if (!graphId.value) return;
+    try {
+        fetch(`${apiBase}/${graphId.value}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+    } catch { /* fetch unavailable */ }
+};
+
 // Initialize Canvas
 onMounted(async () => {
     window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('pagehide', releaseGraphOnUnload);
     if (canvas.value) {
         ctx.value = canvas.value.getContext('2d');
         canvas.value.addEventListener('wheel', handleWheel, { passive: false });
@@ -114,6 +135,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
     window.removeEventListener('resize', resizeCanvas);
+    window.removeEventListener('pagehide', releaseGraphOnUnload);
     if (canvas.value) {
         canvas.value.removeEventListener('wheel', handleWheel);
     }
@@ -138,7 +160,7 @@ const resizeCanvas = () => {
 const createGraph = async (directed = false) => {
     try {
         const response = await axios.post(`${apiBase}?directed=${directed}`);
-        graphId.value = response.data.id;
+        switchGraph(response.data.id);
         isDirected.value = directed;
     } catch (e) {
         console.error("Error creating graph on backend.", e);
@@ -719,7 +741,7 @@ const seedRandomGraph = async () => {
     emit('loading', true);
     try {
         const response = await axios.post(`${apiBase}/seed/random?nodes=30&edges=60`);
-        graphId.value = response.data.id;
+        switchGraph(response.data.id);
         isDirected.value = false;
         await fetchGraphData();
         afterGraphLoaded();
@@ -731,7 +753,7 @@ const seedRandomGraph = async () => {
 };
 
 const loadGraphId = async (id) => {
-    graphId.value = id;
+    switchGraph(id);
     emit('loading', true);
     try {
         await fetchGraphData();

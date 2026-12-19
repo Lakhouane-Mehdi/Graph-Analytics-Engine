@@ -13,6 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.List;
 import java.util.Map;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -71,6 +72,18 @@ class GraphControllerIntegrationTest {
                                 .andExpect(jsonPath("$.result.pathNodeIds[1]").value("B"))
                                 .andExpect(jsonPath("$.result.pathNodeIds[2]").value("C"))
                                 .andExpect(jsonPath("$.executionTimeMs").exists());
+        }
+
+        @Test
+        void testDeleteGraph() throws Exception {
+                String graphId = createGraph();
+
+                mockMvc.perform(delete("/api/graphs/{id}", graphId))
+                                .andExpect(status().isNoContent());
+                mockMvc.perform(get("/api/graphs/{id}/nodes", graphId))
+                                .andExpect(status().isBadRequest());
+                mockMvc.perform(delete("/api/graphs/{id}", graphId))
+                                .andExpect(status().isNotFound());
         }
 
         private String createGraph() throws Exception {

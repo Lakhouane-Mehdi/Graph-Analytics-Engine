@@ -5,6 +5,11 @@ import com.graphanalytics.domain.Edge;
 
 import java.util.*;
 
+/**
+ * Depth-first traversal using an explicit stack, so long chains of nodes
+ * cannot overflow the thread's call stack. Visits nodes in the same order
+ * as the textbook recursive version (neighbours in insertion order).
+ */
 public class DfsAlgorithm implements GraphAlgorithm<List<String>> {
 
     private final String sourceId;
@@ -15,24 +20,31 @@ public class DfsAlgorithm implements GraphAlgorithm<List<String>> {
 
     @Override
     public List<String> execute(AdjacencyListGraph graph) {
-        List<String> result = new ArrayList<>();
+        List<String> order = new ArrayList<>();
         if (graph.getNode(sourceId).isEmpty()) {
-            return result;
+            return order;
         }
 
-        Set<String> visited = new LinkedHashSet<>();
-        dfsRecursive(graph, sourceId, visited);
+        Set<String> visited = new HashSet<>();
+        Deque<String> stack = new ArrayDeque<>();
+        stack.push(sourceId);
 
-        result.addAll(visited);
-        return result;
-    }
+        while (!stack.isEmpty()) {
+            String current = stack.pop();
+            if (!visited.add(current)) {
+                continue;
+            }
+            order.add(current);
 
-    private void dfsRecursive(AdjacencyListGraph graph, String current, Set<String> visited) {
-        if (!visited.add(current))
-            return;
-
-        for (Edge edge : graph.getEdges(current)) {
-            dfsRecursive(graph, edge.getTarget().getId(), visited);
+            List<Edge> edges = new ArrayList<>(graph.getEdges(current));
+            // Push in reverse so the first neighbour is explored first.
+            for (int i = edges.size() - 1; i >= 0; i--) {
+                String next = edges.get(i).getTarget().getId();
+                if (!visited.contains(next)) {
+                    stack.push(next);
+                }
+            }
         }
+        return order;
     }
 }

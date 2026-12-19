@@ -39,6 +39,17 @@ public class GraphController {
         return ResponseEntity.ok(new GraphCreatedResponse(id));
     }
 
+    @Operation(summary = "Delete a graph and free its memory")
+    @ApiResponse(responseCode = "204", description = "Graph deleted")
+    @ApiResponse(responseCode = "404", description = "No graph with that id")
+    @Tag(name = "Graph Management")
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteGraph(@PathVariable String id) {
+        return graphService.deleteGraph(id)
+                ? ResponseEntity.noContent().build()
+                : ResponseEntity.notFound().build();
+    }
+
     @Operation(summary = "Create and seed a graph with random nodes and edges")
     @ApiResponse(responseCode = "200", description = "Random graph created successfully")
     @Tag(name = "Graph Management")
