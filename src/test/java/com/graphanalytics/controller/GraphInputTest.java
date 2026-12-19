@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -176,5 +177,23 @@ class GraphInputTest {
                 [{"source":"A","target":"B"},{"source":"B","target":"A"},{"source":"A","target":"A"}]""");
         mockMvc.perform(get("/api/graphs/{id}/edges", id))
                 .andExpect(jsonPath("$", hasSize(3)));
+    }
+
+    @Test
+    void fileErrorsExplainThemselves() throws Exception {
+        // A directory where the file should be: writing and reading it both fail with an I/O error
+        Path blocked = Path.of("graph-data", FILE);
+        Files.createDirectories(blocked);
+        try {
+            String id = createGraph(false);
+            mockMvc.perform(post("/api/graphs/{id}/save", id).param("filename", FILE))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(content().string("Could not write the file on the server."));
+            mockMvc.perform(post("/api/graphs/load").param("filename", FILE))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(content().string("Could not read the file on the server."));
+        } finally {
+            Files.delete(blocked);
+        }
     }
 }

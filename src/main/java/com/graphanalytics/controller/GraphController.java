@@ -22,6 +22,8 @@ import java.util.Map;
 @RequestMapping("/api/graphs")
 public class GraphController {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(GraphController.class);
+
     private final GraphService graphService;
     private final GraphStorageService graphStorageService;
 
@@ -214,12 +216,13 @@ public class GraphController {
     @ApiResponse(responseCode = "500", description = "I/O error during save")
     @Tag(name = "Persistence")
     @PostMapping("/{id}/save")
-    public ResponseEntity<Void> saveGraph(@PathVariable String id, @RequestParam String filename) {
+    public ResponseEntity<String> saveGraph(@PathVariable String id, @RequestParam String filename) {
         try {
             graphStorageService.saveGraphToFile(id, filename);
             return ResponseEntity.ok().build();
         } catch (IOException e) {
-            return ResponseEntity.internalServerError().build();
+            log.error("Saving graph {} to {} failed", id, filename, e);
+            return ResponseEntity.internalServerError().body("Could not write the file on the server.");
         }
     }
 
@@ -228,12 +231,13 @@ public class GraphController {
     @ApiResponse(responseCode = "500", description = "I/O error during load")
     @Tag(name = "Persistence")
     @PostMapping("/load")
-    public ResponseEntity<GraphCreatedResponse> loadGraph(@RequestParam String filename) {
+    public ResponseEntity<?> loadGraph(@RequestParam String filename) {
         try {
             String newId = graphStorageService.loadGraphFromFile(filename);
             return ResponseEntity.ok(new GraphCreatedResponse(newId, graphService.isDirected(newId)));
         } catch (IOException e) {
-            return ResponseEntity.internalServerError().build();
+            log.error("Loading graph from {} failed", filename, e);
+            return ResponseEntity.internalServerError().body("Could not read the file on the server.");
         }
     }
 
