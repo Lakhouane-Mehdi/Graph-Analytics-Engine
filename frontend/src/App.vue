@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
-import axios from 'axios';
+import * as api from './api/graphApi.js';
 import GraphCanvas from './components/GraphCanvas.vue';
 
 const graphCanvasRef = ref(null);
@@ -222,8 +222,6 @@ const routeRows = computed(() => {
 
 // ---------- Persistence ----------
 
-const apiBase = import.meta.env.VITE_API_BASE || '/api/graphs'; // same origin: Vite proxies it in dev, Spring serves the page in Docker
-
 const handleSave = async () => {
     if (!graphCanvasRef.value?.graphId) return;
 
@@ -232,8 +230,7 @@ const handleSave = async () => {
 
     isLoading.value = true;
     try {
-        const filename = encodeURIComponent(title + '.json');
-        await axios.post(`${apiBase}/${graphCanvasRef.value.graphId}/save?filename=${filename}`);
+        await api.saveGraph(graphCanvasRef.value.graphId, title + '.json');
         algoError.value = null;
     } catch (e) {
         algoError.value = 'Failed to save: ' + (e.response?.data || 'Unknown error');
@@ -250,9 +247,8 @@ const handleLoad = async () => {
 
     isLoading.value = true;
     try {
-        const filename = encodeURIComponent(title + '.json');
-        const res = await axios.post(`${apiBase}/load?filename=${filename}`);
-        graphCanvasRef.value.loadGraphId(res.data.id, res.data.directed === true);
+        const loaded = await api.loadGraph(title + '.json');
+        graphCanvasRef.value.loadGraphId(loaded.id, loaded.directed === true);
         resetResults();
     } catch (e) {
         algoError.value = 'Failed to load: ' + (e.response?.data || 'File not found');

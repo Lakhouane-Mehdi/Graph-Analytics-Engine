@@ -1,6 +1,9 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import axios from 'axios';
+import * as api from '../api/graphApi.js';
+import { directedKey, lineKey as lineKeyFor, toCanvasEdges, WeightIndex } from '../graph/edges.js';
+import { forceLayout, fitZoom, labelFor, savedPosition, MIN_ZOOM } from '../graph/layout.js';
+import { buildView, describeResult } from '../graph/results.js';
 
 const props = defineProps({
     sourceId: { type: String, default: '' },
@@ -17,21 +20,14 @@ const size = ref({ w: 0, h: 0 });
 
 const nodes = ref([]);
 const edges = ref([]);
-// Lightest weight per direction ("a>b"), from every server edge before parallel edges are merged
-// for drawing. Shortest paths always take the lightest of parallel edges.
-let minWeights = new Map();
-const directedKey = (a, b) => `${a}>${b}`;
-const recordWeight = (a, b, w) => {
-    const key = directedKey(a, b);
-    if (!minWeights.has(key) || w < minWeights.get(key)) minWeights.set(key, w);
-};
+// Lightest weight per direction, for labelling path steps (see graph/edges.js)
+let weights = new WeightIndex();
 const selectedNodeId = ref(null);
 // How the last algorithm result is drawn on the graph (see setView*)
 const view = ref({ kind: 'none' });
 const needsRedraw = ref(true);
 let animationFrameId = null;
 
-const apiBase = import.meta.env.VITE_API_BASE || '/api/graphs'; // same origin: Vite proxies it in dev, Spring serves the page in Docker
 const graphId = ref(null);
 const isDirected = ref(false);
 // Bumped whenever a result in flight would no longer match what's on screen
@@ -50,7 +46,6 @@ const panStart = ref({ x: 0, y: 0 });
 const panCameraStart = ref({ x: 0, y: 0 });
 
 const NODE_RADIUS = 15;
-const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 3.0;
 const ZOOM_SPEED = 0.001;
 
@@ -64,7 +59,6 @@ const COLORS = {
     pathText: '#1A1206',
     dark: '#0B0E14',
 };
-const COMMUNITY_COLORS = ['#5B8CFF', '#F5A54A', '#7EE0C3', '#E879A6', '#C9A2FF', '#FFD166', '#4FC3F7', '#FF8A65'];
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -82,9 +76,9 @@ const requestRedraw = () => {
     needsRedraw.value = true;
 };
 
-const edgeKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 // One drawn line per key: per direction in a directed graph, per node pair otherwise
-const lineKey = (a, b) => (isDirected.value ? directedKey(a, b) : edgeKey(a, b));
+const lineKey = (a, b) => lineKeyFor(a, b, isDirected.value);
+const graphInfo = () => ({ directed: isDirected.value, weights });
 
 // Convert screen coords to world coords
 const screenToWorld = (sx, sy) => ({
@@ -94,16 +88,13 @@ const screenToWorld = (sx, sy) => ({
 
 // Send node positions to the backend: creates nodes it doesn't know yet (isolated ones too)
 // and gives A* the x/y coordinates it uses for its estimate.
-const SYNC_BATCH = 5000;
 const syncNodes = async (list) => {
     if (!graphId.value || list.length === 0) return;
     try {
-        for (let i = 0; i < list.length; i += SYNC_BATCH) {
-            await axios.post(`${apiBase}/${graphId.value}/nodes`, list.slice(i, i + SYNC_BATCH).map(n => ({
-                id: n.id,
-                properties: { x: n.x, y: n.y, label: n.label }
-            })));
-        }
+        await api.upsertNodes(graphId.value, list.map(n => ({
+            id: n.id,
+            properties: { x: n.x, y: n.y, label: n.label }
+        })));
     } catch (e) {
         console.error("Failed to sync node positions", e);
     }
@@ -116,7 +107,7 @@ const emitGraphUpdated = () => {
 // The backend keeps every graph in memory, so free the one we leave behind.
 const deleteGraph = (id) => {
     if (!id) return;
-    axios.delete(`${apiBase}/${id}`).catch(() => { /* already gone or backend down */ });
+    api.deleteGraph(id).catch(() => { /* already gone or backend down */ });
 };
 
 const switchGraph = (id) => {
@@ -126,14 +117,11 @@ const switchGraph = (id) => {
     if (previous && previous !== id) deleteGraph(previous);
 };
 
-// Closing the tab can't wait for axios; a keepalive fetch survives unload.
 // A page going into the back/forward cache (persisted) may come back, so it keeps its graph;
 // if it never does, the backend's idle expiry frees it.
 const releaseGraphOnUnload = (event) => {
     if (!graphId.value || event?.persisted) return;
-    try {
-        fetch(`${apiBase}/${graphId.value}`, { method: 'DELETE', keepalive: true }).catch(() => {});
-    } catch { /* fetch unavailable */ }
+    api.deleteGraphOnUnload(graphId.value);
 };
 
 // Initialize Canvas
@@ -175,8 +163,8 @@ const resizeCanvas = () => {
 
 const createGraph = async (directed = false) => {
     try {
-        const response = await axios.post(`${apiBase}?directed=${directed}`);
-        switchGraph(response.data.id);
+        const created = await api.createGraph(directed);
+        switchGraph(created.id);
         isDirected.value = directed;
     } catch (e) {
         console.error("Error creating graph on backend.", e);
@@ -520,7 +508,7 @@ const createEdge = async (sourceId, targetId) => {
     const forGraph = graphId.value;
     pendingEdges.add(key);
     try {
-        await axios.post(`${apiBase}/${forGraph}/edges`, [{ source: sourceId, target: targetId, weight: distance }]);
+        await api.addEdges(forGraph, [{ source: sourceId, target: targetId, weight: distance }]);
     } catch (e) {
         console.error("Failed to add edge", e);
         emit('edit-failed', 'Could not add the edge: ' + (e.response?.data || 'backend unreachable'));
@@ -531,8 +519,7 @@ const createEdge = async (sourceId, targetId) => {
     if (graphId.value !== forGraph) return; // another graph was loaded meanwhile
 
     edges.value.push({ source: sourceId, target: targetId, weight: distance });
-    recordWeight(sourceId, targetId, distance);
-    if (!isDirected.value) recordWeight(targetId, sourceId, distance);
+    weights.record(sourceId, targetId, distance);
     clearResult();
     emitGraphUpdated();
 };
@@ -545,60 +532,6 @@ const clearResult = () => {
     requestRedraw();
 };
 
-// Normalise a score map to 0..1 so it can drive node size and brightness
-const normalise = (scores) => {
-    const vals = Object.values(scores).map(Number).filter(Number.isFinite);
-    const min = Math.min(...vals), max = Math.max(...vals);
-    const span = max - min || 1;
-    return new Map(Object.entries(scores).map(([id, s]) => [id, (Number(s) - min) / span]));
-};
-
-const lookupWeight = (a, b) => {
-    const forward = minWeights.get(directedKey(a, b));
-    const backward = isDirected.value ? undefined : minWeights.get(directedKey(b, a));
-    const candidates = [forward, backward].filter(w => w !== undefined);
-    return candidates.length ? Math.min(...candidates) : null;
-};
-
-const buildView = (algo, data) => {
-    if (algo === 'dijkstra' || algo === 'astar') {
-        const ids = data?.pathNodeIds || [];
-        // Path edge -> the weight of the step the path actually takes
-        const pathEdges = new Map();
-        for (let i = 0; i < ids.length - 1; i++) {
-            pathEdges.set(lineKey(ids[i], ids[i + 1]), lookupWeight(ids[i], ids[i + 1]));
-        }
-        return { kind: 'path', ids: new Set(ids), edges: pathEdges, first: ids[0], last: ids[ids.length - 1] };
-    }
-    if (algo === 'bfs' || algo === 'dfs') {
-        const order = Array.isArray(data) ? data : [];
-        return { kind: 'traversal', order: new Map(order.map((id, i) => [id, i])) };
-    }
-    if (algo === 'louvain') {
-        const ids = [...new Set(Object.values(data || {}))];
-        const colorFor = new Map(ids.map((cid, i) => [cid, COMMUNITY_COLORS[i % COMMUNITY_COLORS.length]]));
-        return { kind: 'community', colorOf: new Map(Object.entries(data || {}).map(([n, cid]) => [n, colorFor.get(cid)])) };
-    }
-    return { kind: 'score', scores: normalise(data || {}) };
-};
-
-// Extra details for the results panel that only the canvas knows (edge weights, colours)
-const describeResult = (algo, data, v) => {
-    if (v.kind === 'path') {
-        const ids = data?.pathNodeIds || [];
-        return { steps: ids.map((id, i) => ({ id, weight: i === 0 ? null : lookupWeight(ids[i - 1], id) })) };
-    }
-    if (v.kind === 'community') {
-        const groups = new Map();
-        for (const [nodeId, cid] of Object.entries(data || {})) {
-            if (!groups.has(cid)) groups.set(cid, { id: cid, color: v.colorOf.get(nodeId), members: [] });
-            groups.get(cid).members.push(nodeId);
-        }
-        return { communities: [...groups.values()].sort((a, b) => b.members.length - a.members.length) };
-    }
-    return {};
-};
-
 const runAlgorithm = async (algo, explicitSourceId, explicitTargetId, options = {}) => {
     if (!graphId.value || nodes.value.length < 2) return;
 
@@ -609,36 +542,21 @@ const runAlgorithm = async (algo, explicitSourceId, explicitTargetId, options = 
     const token = ++runToken;
 
     try {
-        let url = `${apiBase}/${graphId.value}/algorithms/`;
-        const params = new URLSearchParams();
-
-        if (algo === 'dijkstra') { url += 'shortest-path/dijkstra'; params.set('source', sourceNode); params.set('target', targetNode); }
-        else if (algo === 'astar') { url += 'shortest-path/astar'; params.set('source', sourceNode); params.set('target', targetNode); }
-        else if (algo === 'bfs') { url += 'traversal/bfs'; params.set('source', sourceNode); }
-        else if (algo === 'dfs') { url += 'traversal/dfs'; params.set('source', sourceNode); }
-        else if (algo === 'pagerank') {
-            url += 'pagerank';
-            if (options.dampingFactor != null) params.set('dampingFactor', options.dampingFactor);
-            if (options.maxIterations != null) params.set('maxIterations', options.maxIterations);
-        }
-        else if (algo === 'louvain') { url += 'community/louvain'; }
-        else if (algo === 'closeness') { url += 'centrality/closeness'; }
-        else if (algo === 'betweenness') { url += 'centrality/betweenness'; params.set('weighted', !!options.weighted); }
-
-        const queryString = params.toString();
-        if (queryString) url += '?' + queryString;
-
-        const response = await axios.post(url);
+        const response = await api.runAlgorithm(graphId.value, algo, {
+            source: sourceNode,
+            target: targetNode,
+            ...options,
+        });
         if (token !== runToken) return;
-        const resultData = response.data.result;
+        const resultData = response.result;
 
-        view.value = buildView(algo, resultData);
+        view.value = buildView(algo, resultData, graphInfo());
         requestRedraw();
         emit('algorithm-complete', {
             algo,
-            time: response.data.executionTimeMs,
+            time: response.executionTimeMs,
             result: resultData,
-            ...describeResult(algo, resultData, view.value)
+            ...describeResult(resultData, view.value, graphInfo())
         });
     } catch (e) {
         if (token !== runToken) return;
@@ -652,114 +570,6 @@ const runAlgorithm = async (algo, explicitSourceId, explicitTargetId, options = 
 
 // ---------- Layout ----------
 
-// Fruchterman–Reingold force-directed layout: connected nodes pull together,
-// all nodes push apart, so clusters separate and edges cross less.
-// Nodes without edges are left out of it: nothing pulls them back, so the push would fling
-// them far away and "fit to screen" would shrink the real graph. They go in rows below it.
-const ISOLATED_GAP_PX = 48; // centre to centre on screen; nodes are 30 px wide
-
-const forceLayout = (serverNodes, serverEdges) => {
-    const W = Math.max(600, size.value.w || 800);
-    const H = Math.max(450, size.value.h || 600);
-
-    const index = new Map(serverNodes.map((node, i) => [node.id, i]));
-    const degree = new Array(serverNodes.length).fill(0);
-    for (const e of serverEdges) {
-        const a = index.get(e.source), b = index.get(e.target);
-        if (a === undefined || b === undefined || a === b) continue;
-        degree[a]++; degree[b]++;
-    }
-    const linked = serverNodes.map((_, i) => i).filter(i => degree[i] > 0);
-    const isolated = serverNodes.map((_, i) => i).filter(i => degree[i] === 0);
-    const local = new Map(linked.map((g, i) => [g, i])); // graph index -> simulation index
-
-    const n = linked.length;
-    const k = Math.sqrt((W * H) / Math.max(1, n)) * 0.75;
-    const pos = linked.map((_, i) => {
-        const a = (i / Math.max(1, n)) * Math.PI * 2;
-        const rad = Math.min(W, H) * 0.35 * (0.5 + Math.random() * 0.5);
-        return { x: W / 2 + Math.cos(a) * rad, y: H / 2 + Math.sin(a) * rad };
-    });
-    const links = serverEdges
-        .map(e => [local.get(index.get(e.source)), local.get(index.get(e.target))])
-        .filter(([a, b]) => a !== undefined && b !== undefined && a !== b);
-
-    // Repulsion is O(n²) per step, so do fewer steps on big graphs
-    const iterations = n > 600 ? 0 : n > 200 ? 60 : 300;
-    let temp = W / 10;
-    for (let it = 0; it < iterations; it++) {
-        const disp = pos.map(() => ({ x: 0, y: 0 }));
-        for (let i = 0; i < n; i++) {
-            for (let j = i + 1; j < n; j++) {
-                let dx = pos[i].x - pos[j].x, dy = pos[i].y - pos[j].y;
-                const d = Math.hypot(dx, dy) || 0.01;
-                const f = (k * k) / d;
-                dx = (dx / d) * f; dy = (dy / d) * f;
-                disp[i].x += dx; disp[i].y += dy;
-                disp[j].x -= dx; disp[j].y -= dy;
-            }
-        }
-        for (const [a, b] of links) {
-            let dx = pos[a].x - pos[b].x, dy = pos[a].y - pos[b].y;
-            const d = Math.hypot(dx, dy) || 0.01;
-            const f = (d * d) / k;
-            dx = (dx / d) * f; dy = (dy / d) * f;
-            disp[a].x -= dx; disp[a].y -= dy;
-            disp[b].x += dx; disp[b].y += dy;
-        }
-        for (let i = 0; i < n; i++) {
-            // Gentle pull toward the centre keeps long chains from stretching the layout
-            disp[i].x -= (pos[i].x - W / 2) * 0.1;
-            disp[i].y -= (pos[i].y - H / 2) * 0.1;
-            const d = Math.hypot(disp[i].x, disp[i].y) || 0.01;
-            pos[i].x += (disp[i].x / d) * Math.min(d, temp);
-            pos[i].y += (disp[i].y / d) * Math.min(d, temp);
-        }
-        temp *= 0.97;
-    }
-
-    // Rows of isolated nodes, centred under the laid-out graph. Nodes are drawn at a fixed
-    // screen size, so pick the spacing in screen pixels: estimate the zoom "fit to screen"
-    // will choose for the graph and convert.
-    const xs = pos.map(p => p.x), ys = pos.map(p => p.y);
-    const minX = n ? Math.min(...xs) : W / 2, maxX = n ? Math.max(...xs) : W / 2;
-    const maxY = n ? Math.max(...ys) : H / 2 - 100;
-    const minY = n ? Math.min(...ys) : maxY;
-    const viewW = size.value.w || W, viewH = size.value.h || H, pad = 76;
-    const zoom = Math.max(MIN_ZOOM, Math.min(1.5,
-        (viewW - pad * 2) / Math.max(1, maxX - minX),
-        (viewH - pad * 2) / Math.max(1, maxY - minY)));
-    const spacing = ISOLATED_GAP_PX / zoom;
-    const perRow = Math.max(1, Math.floor(Math.max(maxX - minX, 6 * spacing) / spacing) + 1);
-    const centreX = (minX + maxX) / 2;
-    const top = maxY + spacing * 2;
-    const final = new Array(serverNodes.length);
-    linked.forEach((g, i) => { final[g] = pos[i]; });
-    isolated.forEach((g, i) => {
-        const row = Math.floor(i / perRow);
-        const inRow = Math.min(perRow, isolated.length - row * perRow);
-        const col = i % perRow;
-        final[g] = { x: centreX + (col - (inRow - 1) / 2) * spacing, y: top + row * spacing };
-    });
-
-    return serverNodes.map((node, i) => ({
-        id: node.id,
-        label: labelFor(node),
-        x: final[i].x,
-        y: final[i].y
-    }));
-};
-
-const shortLabel = (id) => (id.length <= 5 ? id : id.substring(0, 4));
-
-// Prefer the label the canvas saved; fall back to a short form of the id
-const labelFor = (node) => (typeof node.properties?.label === 'string' && node.properties.label) || shortLabel(node.id);
-
-const savedPosition = (node) => {
-    const x = node.properties?.x, y = node.properties?.y;
-    return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
-};
-
 // Fit all nodes in view with some padding
 const resetView = () => {
     if (nodes.value.length === 0 || !size.value.w) {
@@ -769,10 +579,7 @@ const resetView = () => {
     }
     const xs = nodes.value.map(n => n.x), ys = nodes.value.map(n => n.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-    const pad = 76; // clears the zoom controls and hint at the bottom
-    const zoom = Math.max(MIN_ZOOM, Math.min(1.5,
-        (size.value.w - pad * 2) / Math.max(1, maxX - minX),
-        (size.value.h - pad * 2) / Math.max(1, maxY - minY)));
+    const zoom = fitZoom({ minX, maxX, minY, maxY }, size.value);
     camera.value = {
         zoom,
         x: size.value.w / 2 - ((minX + maxX) / 2) * zoom,
@@ -783,52 +590,18 @@ const resetView = () => {
 
 // ---------- Loading graphs from the backend ----------
 
-// The API paginates (max 1000 per page), so keep fetching until a short page comes back.
-const PAGE_SIZE = 1000;
-const fetchAllPages = async (resource) => {
-    const all = [];
-    for (let page = 0; ; page++) {
-        const res = await axios.get(`${apiBase}/${graphId.value}/${resource}`, {
-            params: { page, size: PAGE_SIZE }
-        });
-        const batch = res.data || [];
-        all.push(...batch);
-        if (batch.length < PAGE_SIZE) return all;
-    }
-};
-
-// Backend edges look like { source: { id, ... }, target: { id, ... }, weight }.
-// The API lists an undirected edge once. Keep one drawn line per node pair (per direction
-// in a directed graph), showing the lightest of any parallel edges.
-/** One drawn line per lineKey with the lightest weight of its parallel edges; fills minWeights. */
-const toCanvasEdges = (serverEdges) => {
-    minWeights = new Map();
-    const byPair = new Map();
-    for (const e of serverEdges) {
-        const source = e.source?.id;
-        const target = e.target?.id;
-        if (!source || !target) continue;
-        recordWeight(source, target, e.weight);
-        const key = lineKey(source, target);
-        const existing = byPair.get(key);
-        if (!existing) byPair.set(key, { source, target, weight: e.weight });
-        else if (e.weight < existing.weight) existing.weight = e.weight;
-    }
-    return [...byPair.values()];
-};
-
 const fetchGraphData = async () => {
     const [serverNodes, serverEdges] = await Promise.all([
-        fetchAllPages('nodes'),
-        fetchAllPages('edges')
+        api.fetchAll(graphId.value, 'nodes'),
+        api.fetchAll(graphId.value, 'edges')
     ]);
-    edges.value = toCanvasEdges(serverEdges);
+    ({ edges: edges.value, weights } = toCanvasEdges(serverEdges, isDirected.value));
 
     // A saved graph keeps its own layout; otherwise lay it out and tell the backend the positions
     if (serverNodes.length > 0 && serverNodes.every(savedPosition)) {
         nodes.value = serverNodes.map(n => ({ id: n.id, label: labelFor(n), ...savedPosition(n) }));
     } else {
-        nodes.value = forceLayout(serverNodes, edges.value);
+        nodes.value = forceLayout(serverNodes, edges.value, size.value);
         await syncNodes(nodes.value);
     }
 };
@@ -843,8 +616,8 @@ const afterGraphLoaded = () => {
 const seedRandomGraph = async (directed = false) => {
     emit('loading', true);
     try {
-        const response = await axios.post(`${apiBase}/seed/random?nodes=30&edges=60&directed=${directed}`);
-        switchGraph(response.data.id);
+        const seeded = await api.seedRandomGraph(directed);
+        switchGraph(seeded.id);
         isDirected.value = directed;
         await fetchGraphData();
         afterGraphLoaded();
@@ -873,7 +646,7 @@ const loadGraphId = async (id, directed = false) => {
 const clearGraph = async (directed = isDirected.value) => {
     nodes.value = [];
     edges.value = [];
-    minWeights = new Map();
+    weights = new WeightIndex();
     selectedNodeId.value = null;
     view.value = { kind: 'none' };
     camera.value = { x: 0, y: 0, zoom: 1 };
