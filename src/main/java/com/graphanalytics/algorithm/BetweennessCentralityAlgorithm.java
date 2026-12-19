@@ -5,12 +5,17 @@ import com.graphanalytics.domain.GraphSnapshot;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * Implementation of Brandes' algorithm for calculating Betweenness Centrality.
  * It handles both unweighted (using BFS) and weighted (using Dijkstra) graphs.
  * Time complexity: O(VE) for unweighted, O(VE + V^2 log V) for weighted.
+ *
+ * <p>The searches from each source are independent, so chunks of sources run in parallel. Each
+ * chunk adds into its own totals, which are then summed in chunk order: the floating-point result
+ * is the same on every run, whatever the number of cores.
  */
 public class BetweennessCentralityAlgorithm implements GraphAlgorithm<Map<String, Double>> {
 
@@ -27,40 +32,16 @@ public class BetweennessCentralityAlgorithm implements GraphAlgorithm<Map<String
         int n = g.n;
         double[] centrality = new double[n];
 
-        // Scratch arrays reused for every source.
-        int[] order = new int[n];        // nodes in the order they were settled (Brandes' stack S)
-        double[] sigma = new double[n];  // number of shortest paths
-        double[] dist = new double[n];
-        double[] delta = new double[n];
-        // Predecessors of w sit in pred[g.inStart[w] .. + predCount[w]]: each one arrives over an
-        // incoming edge of w, so in-degree slots are always enough.
-        int[] pred = new int[g.inSource.length];
-        int[] predCount = new int[n];
-
-        for (int s = 0; s < n; s++) {
-            Arrays.fill(sigma, 0.0);
-            Arrays.fill(dist, Double.POSITIVE_INFINITY);
-            Arrays.fill(predCount, 0);
-            sigma[s] = 1.0;
-            dist[s] = 0.0;
-
-            int settled = isWeighted
-                    ? dijkstra(g, s, order, pred, predCount, sigma, dist)
-                    : bfs(g, s, order, pred, predCount, sigma, dist);
-
-            for (int i = 0; i < settled; i++) {
-                delta[order[i]] = 0.0;
+        List<double[]> partials = SourceChunks.map(n, chunk -> {
+            Scratch s = new Scratch(g);
+            for (int source = SourceChunks.start(chunk, n); source < SourceChunks.end(chunk, n); source++) {
+                accumulate(g, source, s);
             }
-            for (int i = settled - 1; i >= 0; i--) {
-                int w = order[i];
-                int base = g.inStart[w];
-                for (int k = 0; k < predCount[w]; k++) {
-                    int v = pred[base + k];
-                    delta[v] += (sigma[v] / sigma[w]) * (1.0 + delta[w]);
-                }
-                if (w != s) {
-                    centrality[w] += delta[w];
-                }
+            return s.centrality;
+        });
+        for (double[] partial : partials) {
+            for (int v = 0; v < n; v++) {
+                centrality[v] += partial[v];
             }
         }
 
@@ -72,53 +53,103 @@ public class BetweennessCentralityAlgorithm implements GraphAlgorithm<Map<String
         return result;
     }
 
-    private static int bfs(GraphSnapshot g, int s, int[] order, int[] pred, int[] predCount,
-                           double[] sigma, double[] dist) {
-        int[] queue = order; // BFS settles nodes in queue order, so the queue is the stack
+    /** Working arrays for one thread, reused for every source in its chunk. */
+    private static final class Scratch {
+        final double[] centrality;   // this chunk's share of the totals
+        final int[] order;           // nodes in the order they were settled (Brandes' stack S)
+        final double[] sigma;        // number of shortest paths
+        final double[] dist;
+        final double[] delta;
+        // Predecessors of w sit in pred[g.inStart[w] .. + predCount[w]]: each one arrives over an
+        // incoming edge of w, so in-degree slots are always enough.
+        final int[] pred;
+        final int[] predCount;
+        final boolean[] expanded;
+        final MinHeap heap = new MinHeap(16);
+
+        Scratch(GraphSnapshot g) {
+            centrality = new double[g.n];
+            order = new int[g.n];
+            sigma = new double[g.n];
+            dist = new double[g.n];
+            delta = new double[g.n];
+            pred = new int[g.inSource.length];
+            predCount = new int[g.n];
+            expanded = new boolean[g.n];
+        }
+    }
+
+    /** Brandes' dependency accumulation for one source, added into s.centrality. */
+    private void accumulate(GraphSnapshot g, int source, Scratch s) {
+        Arrays.fill(s.sigma, 0.0);
+        Arrays.fill(s.dist, Double.POSITIVE_INFINITY);
+        Arrays.fill(s.predCount, 0);
+        s.sigma[source] = 1.0;
+        s.dist[source] = 0.0;
+
+        int settled = isWeighted ? dijkstra(g, source, s) : bfs(g, source, s);
+
+        for (int i = 0; i < settled; i++) {
+            s.delta[s.order[i]] = 0.0;
+        }
+        for (int i = settled - 1; i >= 0; i--) {
+            int w = s.order[i];
+            int base = g.inStart[w];
+            for (int k = 0; k < s.predCount[w]; k++) {
+                int v = s.pred[base + k];
+                s.delta[v] += (s.sigma[v] / s.sigma[w]) * (1.0 + s.delta[w]);
+            }
+            if (w != source) {
+                s.centrality[w] += s.delta[w];
+            }
+        }
+    }
+
+    private static int bfs(GraphSnapshot g, int source, Scratch s) {
+        int[] queue = s.order; // BFS settles nodes in queue order, so the queue is the stack
         int head = 0, tail = 0;
-        queue[tail++] = s;
+        queue[tail++] = source;
         while (head < tail) {
             int v = queue[head++];
             for (int e = g.outStart[v]; e < g.outStart[v + 1]; e++) {
                 int w = g.outTarget[e];
-                if (dist[w] == Double.POSITIVE_INFINITY) {
+                if (s.dist[w] == Double.POSITIVE_INFINITY) {
                     queue[tail++] = w;
-                    dist[w] = dist[v] + 1.0;
+                    s.dist[w] = s.dist[v] + 1.0;
                 }
-                if (dist[w] == dist[v] + 1.0) {
-                    sigma[w] += sigma[v];
-                    pred[g.inStart[w] + predCount[w]++] = v;
+                if (s.dist[w] == s.dist[v] + 1.0) {
+                    s.sigma[w] += s.sigma[v];
+                    s.pred[g.inStart[w] + s.predCount[w]++] = v;
                 }
             }
         }
         return tail;
     }
 
-    private static int dijkstra(GraphSnapshot g, int s, int[] order, int[] pred, int[] predCount,
-                                double[] sigma, double[] dist) {
-        boolean[] expanded = new boolean[g.n];
-        MinHeap heap = new MinHeap(16);
-        heap.push(0.0, s);
+    private static int dijkstra(GraphSnapshot g, int source, Scratch s) {
+        Arrays.fill(s.expanded, false);
+        s.heap.clear();
+        s.heap.push(0.0, source);
         int settled = 0;
 
-        while (!heap.isEmpty()) {
-            int v = heap.pop();
-            if (expanded[v]) continue;
-            expanded[v] = true;
-            order[settled++] = v;
+        while (!s.heap.isEmpty()) {
+            int v = s.heap.pop();
+            if (s.expanded[v]) continue;
+            s.expanded[v] = true;
+            s.order[settled++] = v;
 
             for (int e = g.outStart[v]; e < g.outStart[v + 1]; e++) {
                 int w = g.outTarget[e];
-                double candidate = dist[v] + g.outWeight[e];
-                if (candidate < dist[w] - EPSILON) {
-                    dist[w] = candidate;
-                    heap.push(candidate, w);
-                    sigma[w] = sigma[v];
-                    predCount[w] = 0;
-                    pred[g.inStart[w] + predCount[w]++] = v;
-                } else if (Math.abs(candidate - dist[w]) < EPSILON) {
-                    sigma[w] += sigma[v];
-                    pred[g.inStart[w] + predCount[w]++] = v;
+                double candidate = s.dist[v] + g.outWeight[e];
+                if (candidate < s.dist[w] - EPSILON) {
+                    s.dist[w] = candidate;
+                    s.heap.push(candidate, w);
+                    s.sigma[w] = s.sigma[v];
+                    s.predCount[w] = 0;
+                    s.pred[g.inStart[w] + s.predCount[w]++] = v;
+                } else if (Math.abs(candidate - s.dist[w]) < EPSILON) {
+                    s.sigma[w] += s.sigma[v];
+                    s.pred[g.inStart[w] + s.predCount[w]++] = v;
                 }
             }
         }

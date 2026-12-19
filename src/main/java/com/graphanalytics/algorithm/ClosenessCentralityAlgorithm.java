@@ -20,6 +20,8 @@ import java.util.Map;
  * distance 0 (zero-weight edges only), true closeness would be infinite; the score is then just
  * r / (n - 1). That is lower than a tiny positive distance would give, so avoid zero weights
  * when closeness matters.
+ *
+ * <p>Runs one Dijkstra per node, O(n (n + m) log n) in total, spread over all cores.
  */
 public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, Double>> {
 
@@ -36,10 +38,20 @@ public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, 
             return centralityScores;
         }
 
-        double[] dist = new double[n];
-        boolean[] settled = new boolean[n];
-        for (int source = 0; source < n; source++) {
-            centralityScores.put(g.ids[source], score(shortestPathsFrom(g, source, dist, settled), n));
+        // Every source is independent: chunks of sources run in parallel, each with its own
+        // scratch arrays, and every score depends only on its own source.
+        double[] scores = new double[n];
+        SourceChunks.map(n, chunk -> {
+            double[] dist = new double[n];
+            boolean[] settled = new boolean[n];
+            MinHeap heap = new MinHeap(16);
+            for (int source = SourceChunks.start(chunk, n); source < SourceChunks.end(chunk, n); source++) {
+                scores[source] = score(shortestPathsFrom(g, source, dist, settled, heap), n);
+            }
+            return chunk;
+        });
+        for (int v = 0; v < n; v++) {
+            centralityScores.put(g.ids[v], scores[v]);
         }
         return centralityScores;
     }
@@ -60,11 +72,12 @@ public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, 
     private record Reach(int count, double distanceSum) {
     }
 
-    /** Dijkstra from source over outgoing edges; dist and settled are scratch arrays. */
-    private static Reach shortestPathsFrom(GraphSnapshot g, int source, double[] dist, boolean[] settled) {
+    /** Dijkstra from source over outgoing edges; dist, settled and heap are scratch space. */
+    private static Reach shortestPathsFrom(GraphSnapshot g, int source, double[] dist, boolean[] settled,
+                                           MinHeap heap) {
         Arrays.fill(dist, Double.POSITIVE_INFINITY);
         Arrays.fill(settled, false);
-        MinHeap heap = new MinHeap(16);
+        heap.clear();
         dist[source] = 0.0;
         heap.push(0.0, source);
 

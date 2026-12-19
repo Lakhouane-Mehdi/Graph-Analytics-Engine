@@ -67,6 +67,18 @@ Closeness and betweenness run a search from every node, so they only run on
 the smaller graph. Louvain already worked on its own arrays, so it doesn't
 change.
 
+Those per-node searches are independent, so closeness and betweenness now also
+spread them over all cores. Sources are split into fixed chunks and the chunk
+results are combined in order, so scores are identical to a single-threaded run.
+
+| Algorithm | 1,000 nodes, one thread | all cores | 10,000 nodes, one thread | all cores |
+|---|---:|---:|---:|---:|
+| Closeness | 254 ms | **39 ms** | 46.4 s | **4.5 s** |
+| Betweenness (weighted) | 316 ms | **44 ms** | 30.5 s | **4.7 s** |
+
+The 1,000-node figures are JMH averages; the 10,000-node ones are single timed
+runs.
+
 Memory, from a live-object heap histogram, for 100,000 nodes with coordinates
 and 500,000 undirected edges: **97.9 MB before, 57.6 MB after**. The edges
 themselves went from 50 MB to 18 MB; most of what remains is each node's

@@ -18,6 +18,11 @@ final class MinHeap {
         values = new int[keys.length];
     }
 
+    /** Empties the heap, keeping its arrays for reuse. */
+    void clear() {
+        size = 0;
+    }
+
     boolean isEmpty() {
         return size == 0;
     }
