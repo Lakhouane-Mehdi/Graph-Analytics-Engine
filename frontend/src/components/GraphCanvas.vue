@@ -34,6 +34,9 @@ let animationFrameId = null;
 const apiBase = import.meta.env.VITE_API_BASE || '/api/graphs'; // same origin: Vite proxies it in dev, Spring serves the page in Docker
 const graphId = ref(null);
 const isDirected = ref(false);
+// Bumped whenever a result in flight would no longer match what's on screen
+// (another algorithm picked, the graph edited or replaced); stale responses are dropped.
+let runToken = 0;
 
 // Drag state
 const draggingNode = ref(null);
@@ -115,14 +118,17 @@ const deleteGraph = (id) => {
 };
 
 const switchGraph = (id) => {
+    runToken++; // a result still on its way belongs to the old graph
     const previous = graphId.value;
     graphId.value = id;
     if (previous && previous !== id) deleteGraph(previous);
 };
 
 // Closing the tab can't wait for axios; a keepalive fetch survives unload.
-const releaseGraphOnUnload = () => {
-    if (!graphId.value) return;
+// A page going into the back/forward cache (persisted) may come back, so it keeps its graph;
+// if it never does, the backend's idle expiry frees it.
+const releaseGraphOnUnload = (event) => {
+    if (!graphId.value || event?.persisted) return;
     try {
         fetch(`${apiBase}/${graphId.value}`, { method: 'DELETE', keepalive: true }).catch(() => {});
     } catch { /* fetch unavailable */ }
@@ -502,6 +508,7 @@ const createEdge = async (sourceId, targetId) => {
 // ---------- Algorithms ----------
 
 const clearResult = () => {
+    runToken++;
     view.value = { kind: 'none' };
     requestRedraw();
 };
@@ -567,6 +574,7 @@ const runAlgorithm = async (algo, explicitSourceId, explicitTargetId, options = 
     const targetNode = explicitTargetId || nodes.value[nodes.value.length - 1].id;
 
     emit('loading', true);
+    const token = ++runToken;
 
     try {
         let url = `${apiBase}/${graphId.value}/algorithms/`;
@@ -589,6 +597,7 @@ const runAlgorithm = async (algo, explicitSourceId, explicitTargetId, options = 
         if (queryString) url += '?' + queryString;
 
         const response = await axios.post(url);
+        if (token !== runToken) return;
         const resultData = response.data.result;
 
         view.value = buildView(algo, resultData);
@@ -600,6 +609,7 @@ const runAlgorithm = async (algo, explicitSourceId, explicitTargetId, options = 
             ...describeResult(algo, resultData, view.value)
         });
     } catch (e) {
+        if (token !== runToken) return;
         console.error("Algo Failed", e);
         clearResult();
         emit('algorithm-complete', { algo, time: null, result: null, error: e.response?.data || 'Algorithm failed' });

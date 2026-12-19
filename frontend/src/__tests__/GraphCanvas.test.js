@@ -131,6 +131,41 @@ describe('GraphCanvas', () => {
         wrapper.unmount();
     });
 
+    it('drops an algorithm result that arrives after the view was cleared', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+
+        let respond;
+        axios.post.mockImplementation((url) => url.includes('closeness')
+            ? new Promise(resolve => { respond = resolve; })
+            : Promise.resolve({ data: {} }));
+        const run = wrapper.vm.runAlgorithm('closeness');
+        await flushPromises();
+
+        wrapper.vm.clearResult(); // e.g. the user picked another algorithm meanwhile
+        respond({ data: { result: { A: 1, B: 0.5 }, executionTimeMs: 5 } });
+        await run;
+        await flushPromises();
+
+        expect(wrapper.emitted('algorithm-complete')).toBeUndefined();
+        expect(wrapper.emitted('loading').at(-1)).toEqual([false]);
+        wrapper.unmount();
+    });
+
+    it('keeps its graph when the page only goes into the back/forward cache', async () => {
+        const fetchSpy = vi.fn(() => Promise.resolve());
+        vi.stubGlobal('fetch', fetchSpy);
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+
+        window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+        expect(fetchSpy).not.toHaveBeenCalled();
+
+        window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }));
+        expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/g1'), expect.objectContaining({ method: 'DELETE' }));
+        wrapper.unmount();
+    });
+
     it('creates a node on the backend when the canvas is clicked', async () => {
         const wrapper = mount(GraphCanvas);
         await flushPromises();
