@@ -1,5 +1,8 @@
+# The jar and the frontend bundle are the same on every CPU, so both build stages run on the
+# builder's own platform; only the runtime stage is per-platform (no emulated Maven or npm).
+
 # ---------- Stage 1: Build backend ----------
-FROM eclipse-temurin:21-jdk AS build-backend
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk AS build-backend
 
 WORKDIR /build
 COPY pom.xml mvnw mvnw.cmd ./
@@ -9,7 +12,7 @@ COPY src src
 RUN chmod +x mvnw && ./mvnw package -DskipTests -B
 
 # ---------- Stage 2: Build frontend ----------
-FROM node:22-alpine AS build-frontend
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build-frontend
 
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./

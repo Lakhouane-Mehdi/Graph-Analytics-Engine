@@ -113,7 +113,16 @@ cd frontend && npm install && npm run dev
 ```
 
 Then open [localhost:5173](http://localhost:5173); Vite forwards `/api` to the
-backend. Or run both in one container at [localhost:8080](http://localhost:8080):
+backend.
+
+Or skip the build and run the published image (amd64 and arm64) at
+[localhost:8080](http://localhost:8080):
+
+```bash
+docker run -p 8080:8080 -v graph-data:/app/graph-data ghcr.io/lakhouane-mehdi/graph-analytics-engine
+```
+
+Or build and run both in one container from the source:
 
 ```bash
 docker compose up --build
@@ -126,6 +135,10 @@ path, communities, rankings, a directed graph, adding a node, save and load.
 Any browser console error fails them. To run them locally against a running
 app: `cd frontend && npm run test:e2e` (`E2E_CHANNEL=msedge` or `chrome` reuses
 an installed browser).
+
+Pushing a version tag (`git tag v1.2.3 && git push origin v1.2.3`) builds the
+image, smoke-tests it, pushes it to `ghcr.io` as `1.2.3`, `1.2` and `latest`,
+and creates a GitHub Release with notes.
 
 ## API
 
