@@ -22,7 +22,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(AlgorithmTimeoutException.class)
     public ResponseEntity<String> handleTimeout(AlgorithmTimeoutException e) {
-        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(e.getMessage());
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(e.getMessage());
     }
 
     /** 503 with Retry-After: every slot for expensive algorithms is taken; retrying later can work. */

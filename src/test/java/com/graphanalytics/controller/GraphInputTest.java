@@ -1,12 +1,12 @@
 package com.graphanalytics.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.graphanalytics.domain.AdjacencyListGraph;
 import com.graphanalytics.service.GraphService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,7 +49,7 @@ class GraphInputTest {
         String body = mockMvc.perform(post("/api/graphs").param("directed", String.valueOf(directed)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(body).get("id").asText();
+        return objectMapper.readTree(body).get("id").asString();
     }
 
     private void addEdges(String graphId, String json) throws Exception {
@@ -65,7 +65,7 @@ class GraphInputTest {
         String body = mockMvc.perform(post("/api/graphs/load").param("filename", FILE))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(body).get("id").asText();
+        return objectMapper.readTree(body).get("id").asString();
     }
 
     private AdjacencyListGraph graph(String id) {
@@ -106,7 +106,7 @@ class GraphInputTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.directed").value(true))
                 .andReturn().getResponse().getContentAsString();
-        String loaded = objectMapper.readTree(body).get("id").asText();
+        String loaded = objectMapper.readTree(body).get("id").asString();
         assertEquals(before, graph(loaded).getEdgeCount());
     }
 

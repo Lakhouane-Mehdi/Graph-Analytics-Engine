@@ -1,7 +1,7 @@
 package com.graphanalytics.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.graphanalytics.domain.AdjacencyListGraph;
 import com.graphanalytics.domain.Node;
 import org.springframework.stereotype.Service;
@@ -81,7 +81,8 @@ public class GraphStorageService {
         });
         dto.setEdges(edges);
 
-        objectMapper.writeValue(filePath.toFile(), dto);
+        // File I/O separate from JSON, so a disk error stays an IOException (500)
+        Files.write(filePath, objectMapper.writeValueAsBytes(dto));
     }
 
     public String loadGraphFromFile(String filename) throws IOException {
@@ -90,10 +91,11 @@ public class GraphStorageService {
             throw new IllegalArgumentException("File not found: " + filename);
         }
 
+        byte[] json = Files.readAllBytes(filePath); // a disk error is an IOException (500)
         GraphExportDto dto;
         try {
-            dto = objectMapper.readValue(filePath.toFile(), GraphExportDto.class);
-        } catch (JsonProcessingException e) {
+            dto = objectMapper.readValue(json, GraphExportDto.class);
+        } catch (JacksonException e) {                // bad content is the caller's problem (400)
             throw new IllegalArgumentException("Not a valid graph file: " + filename);
         }
         if (dto == null) {

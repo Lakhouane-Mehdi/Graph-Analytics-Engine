@@ -1,11 +1,11 @@
 package com.graphanalytics.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.graphanalytics.service.GraphService.EdgeDto;
 import com.graphanalytics.service.GraphService.NodeDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -37,7 +37,7 @@ class GraphControllerIntegrationTest {
                                 .andExpect(jsonPath("$.id").exists())
                                 .andReturn().getResponse().getContentAsString();
 
-                String graphId = objectMapper.readTree(responseContent).get("id").asText();
+                String graphId = objectMapper.readTree(responseContent).get("id").asString();
 
                 // 2. Add Edges
                 EdgeDto e1 = new EdgeDto();
@@ -106,7 +106,7 @@ class GraphControllerIntegrationTest {
                 String body = mockMvc.perform(post("/api/graphs?directed=false"))
                                 .andExpect(status().isOk())
                                 .andReturn().getResponse().getContentAsString();
-                return objectMapper.readTree(body).get("id").asText();
+                return objectMapper.readTree(body).get("id").asString();
         }
 
         private static NodeDto node(String id, double x, double y) {

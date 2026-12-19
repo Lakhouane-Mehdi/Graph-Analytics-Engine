@@ -1,9 +1,9 @@
 package com.graphanalytics.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -29,11 +29,11 @@ class AlgorithmTimeLimitTest {
                         .param("nodes", "3000").param("edges", "15000"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        String id = objectMapper.readTree(body).get("id").asText();
+        String id = objectMapper.readTree(body).get("id").asString();
 
         for (String algorithm : new String[]{"centrality/closeness", "centrality/betweenness"}) {
             mockMvc.perform(post("/api/graphs/{id}/algorithms/" + algorithm, id))
-                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(status().isUnprocessableContent())
                     .andExpect(content().string(containsString("1 ms time limit")));
         }
 
