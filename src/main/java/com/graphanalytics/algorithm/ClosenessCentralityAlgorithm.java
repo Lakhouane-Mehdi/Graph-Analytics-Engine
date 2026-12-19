@@ -15,6 +15,11 @@ import java.util.Map;
  *
  * For a connected graph r = n - 1 and this is the classic (n - 1) / sum.
  * A node that reaches nothing scores 0. Distances follow outgoing edges.
+ *
+ * <p>Weights must be non-negative (the service rejects others). If every reachable node is at
+ * distance 0 (zero-weight edges only), true closeness would be infinite; the score is then just
+ * r / (n - 1). That is lower than a tiny positive distance would give, so avoid zero weights
+ * when closeness matters.
  */
 public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, Double>> {
 

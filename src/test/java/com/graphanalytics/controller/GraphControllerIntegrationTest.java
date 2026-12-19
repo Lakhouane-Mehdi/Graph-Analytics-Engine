@@ -86,6 +86,22 @@ class GraphControllerIntegrationTest {
                                 .andExpect(status().isNotFound());
         }
 
+        @Test
+        @SuppressWarnings("null")
+        void testClosenessAndLouvainRejectNegativeWeights() throws Exception {
+                String graphId = createGraph();
+                mockMvc.perform(post("/api/graphs/{id}/edges", graphId)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(List.of(edge("A", "B", -1), edge("B", "C", 1)))))
+                                .andExpect(status().isOk());
+
+                for (String algorithm : List.of("centrality/closeness", "community/louvain")) {
+                        mockMvc.perform(post("/api/graphs/{id}/algorithms/" + algorithm, graphId))
+                                        .andExpect(status().isBadRequest())
+                                        .andExpect(content().string(org.hamcrest.Matchers.containsString("negative edge weights")));
+                }
+        }
+
         private String createGraph() throws Exception {
                 String body = mockMvc.perform(post("/api/graphs?directed=false"))
                                 .andExpect(status().isOk())

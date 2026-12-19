@@ -207,6 +207,7 @@ public class GraphService {
     public Map<String, String> runLouvain(String graphId) {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         GraphValidator.validateNotEmpty(graph);
+        GraphValidator.validateNoNegativeWeights(graph); // modularity needs non-negative weights
         LouvainAlgorithm algo = new LouvainAlgorithm();
         return algo.execute(graph);
     }
@@ -228,6 +229,7 @@ public class GraphService {
     public Map<String, Double> runClosenessCentrality(String graphId) {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         GraphValidator.validateNotEmpty(graph);
+        GraphValidator.validateNoNegativeWeights(graph); // distances come from Dijkstra
         ClosenessCentralityAlgorithm algo = new ClosenessCentralityAlgorithm();
         return algo.execute(graph);
     }
