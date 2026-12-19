@@ -187,7 +187,11 @@ is created, and at most 100 are kept (`app.graphs.idle-ttl-minutes`,
 after 30 seconds and return `422` with a message (`app.algorithms.time-limit`,
 e.g. `5s`; `0` turns it off); they check the clock between source nodes and
 iterations, so even a parallel run stops within milliseconds of the limit.
-Shortest paths and traversals are single passes and have no limit.
+At most 2 of those run at once (`app.algorithms.max-concurrent`), since
+closeness and betweenness already use every core; further requests wait up to
+5 seconds for a slot (`app.algorithms.queue-wait`), then get `503` with a
+`Retry-After` header. The time limit starts once a request has a slot.
+Shortest paths and traversals are single passes and have neither limit.
 Bad input returns `400` with a plain-text message,
 for example `Graph not found: nope`.
 

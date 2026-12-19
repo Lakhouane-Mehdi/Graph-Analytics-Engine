@@ -32,33 +32,31 @@ public class GraphService {
     private final int maxGraphs;
     private final long idleTtlMillis;
     private final LongSupplier clock;
-    /** How long PageRank, Louvain, closeness and betweenness may run; zero means no limit. */
-    private final Duration timeLimit;
+    /** Time limit and concurrency cap for PageRank, Louvain, closeness and betweenness. */
+    private final AlgorithmGate gate;
 
     @Autowired
     public GraphService(@Value("${app.graphs.max-count:100}") int maxGraphs,
                         @Value("${app.graphs.idle-ttl-minutes:60}") long idleTtlMinutes,
-                        @Value("${app.algorithms.time-limit:30s}") Duration timeLimit) {
-        this(maxGraphs, Duration.ofMinutes(idleTtlMinutes).toMillis(), System::currentTimeMillis, timeLimit);
+                        @Value("${app.algorithms.time-limit:30s}") Duration timeLimit,
+                        @Value("${app.algorithms.max-concurrent:2}") int maxConcurrent,
+                        @Value("${app.algorithms.queue-wait:5s}") Duration queueWait) {
+        this(maxGraphs, Duration.ofMinutes(idleTtlMinutes).toMillis(), System::currentTimeMillis,
+                new AlgorithmGate(timeLimit, maxConcurrent, queueWait));
     }
 
     GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock) {
-        this(maxGraphs, idleTtlMillis, clock, Duration.ZERO);
+        this(maxGraphs, idleTtlMillis, clock, AlgorithmGate.UNLIMITED);
     }
 
-    GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock, Duration timeLimit) {
+    GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock, AlgorithmGate gate) {
         if (maxGraphs < 1) {
             throw new IllegalArgumentException("app.graphs.max-count must be at least 1.");
         }
         this.maxGraphs = maxGraphs;
         this.idleTtlMillis = idleTtlMillis;
         this.clock = clock;
-        this.timeLimit = timeLimit;
-    }
-
-    /** Starts the clock for one algorithm run. */
-    private Deadline deadline() {
-        return Deadline.after(timeLimit);
+        this.gate = gate;
     }
 
     public String createGraph(boolean isDirected) {
@@ -210,12 +208,9 @@ public class GraphService {
     public Map<String, Double> runPageRank(String graphId, Double dampingFactor, Integer maxIterations) {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         GraphValidator.validateNotEmpty(graph);
-        PageRankAlgorithm algo = new PageRankAlgorithm(
-                dampingFactor != null ? dampingFactor : 0.85,
-                maxIterations != null ? maxIterations : 100,
-                1e-6,
-                deadline());
-        return algo.execute(graph);
+        double damping = dampingFactor != null ? dampingFactor : 0.85;
+        int iterations = maxIterations != null ? maxIterations : 100;
+        return gate.run(deadline -> new PageRankAlgorithm(damping, iterations, 1e-6, deadline).execute(graph));
     }
 
     public PathResult runDijkstra(String graphId, String sourceId, String targetId) {
@@ -238,8 +233,7 @@ public class GraphService {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         GraphValidator.validateNotEmpty(graph);
         GraphValidator.validateNoNegativeWeights(graph); // modularity needs non-negative weights
-        LouvainAlgorithm algo = new LouvainAlgorithm(1.0, 100, deadline());
-        return algo.execute(graph);
+        return gate.run(deadline -> new LouvainAlgorithm(1.0, 100, deadline).execute(graph));
     }
 
     public java.util.List<String> runBfs(String graphId, String sourceId) {
@@ -260,8 +254,7 @@ public class GraphService {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         GraphValidator.validateNotEmpty(graph);
         GraphValidator.validateNoNegativeWeights(graph); // distances come from Dijkstra
-        ClosenessCentralityAlgorithm algo = new ClosenessCentralityAlgorithm(deadline());
-        return algo.execute(graph);
+        return gate.run(deadline -> new ClosenessCentralityAlgorithm(deadline).execute(graph));
     }
 
     public Map<String, Double> runBetweennessCentrality(String graphId, boolean isWeighted) {
@@ -270,8 +263,7 @@ public class GraphService {
         if (isWeighted) {
             GraphValidator.validateNoNegativeWeights(graph);
         }
-        BetweennessCentralityAlgorithm algo = new BetweennessCentralityAlgorithm(isWeighted, deadline());
-        return algo.execute(graph);
+        return gate.run(deadline -> new BetweennessCentralityAlgorithm(isWeighted, deadline).execute(graph));
     }
 
     public List<Node> getNodesPaginated(String graphId, int page, int size) {
