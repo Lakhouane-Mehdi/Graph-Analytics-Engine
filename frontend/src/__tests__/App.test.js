@@ -12,6 +12,7 @@ vi.mock('axios', () => ({
 
 // Mock GraphCanvas since it relies on canvas APIs
 const runAlgorithm = vi.fn();
+const seedRandomGraph = vi.fn();
 const clearResult = vi.fn();
 const GraphCanvasStub = {
     template: '<div class="graph-canvas-stub"></div>',
@@ -19,7 +20,7 @@ const GraphCanvasStub = {
         runAlgorithm,
         clearResult,
         clearGraph: vi.fn(),
-        seedRandomGraph: vi.fn(),
+        seedRandomGraph,
         loadGraphId: vi.fn(),
         resetView: vi.fn(),
     },
@@ -39,6 +40,7 @@ describe('App.vue', () => {
 
     beforeEach(() => {
         runAlgorithm.mockClear();
+        seedRandomGraph.mockClear();
         clearResult.mockClear();
         wrapper = mount(App, {
             global: {
@@ -237,5 +239,22 @@ describe('App.vue', () => {
 
         const sorted = wrapper.vm.sortedAlgoResult;
         expect(sorted.map(([k]) => k)).toEqual(['B', 'A', 'C']);
+    });
+
+    it('switching graph kind seeds a new graph of that kind', async () => {
+        const kind = (name) => wrapper.findAll('[role="radio"]').find(b => b.text() === name);
+        expect(kind('Undirected').attributes('aria-checked')).toBe('true');
+
+        await kind('Undirected').trigger('click');
+        expect(seedRandomGraph).not.toHaveBeenCalled(); // already undirected
+
+        await kind('Directed').trigger('click');
+        expect(seedRandomGraph).toHaveBeenCalledWith(true);
+
+        // The canvas reports the new graph; the switch and the stats follow it
+        wrapper.findComponent(GraphCanvasStub).vm.$emit('graph-updated', [], { edgeCount: 0, directed: true });
+        await wrapper.vm.$nextTick();
+        expect(kind('Directed').attributes('aria-checked')).toBe('true');
+        expect(wrapper.find('.stats').text()).toContain('directed');
     });
 });

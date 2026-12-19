@@ -83,6 +83,8 @@ const requestRedraw = () => {
 };
 
 const edgeKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+// One drawn line per key: per direction in a directed graph, per node pair otherwise
+const lineKey = (a, b) => (isDirected.value ? directedKey(a, b) : edgeKey(a, b));
 
 // Convert screen coords to world coords
 const screenToWorld = (sx, sy) => ({
@@ -243,28 +245,60 @@ const draw = () => {
     c.translate(cam.x, cam.y);
     c.scale(z, z);
 
-    // Edges
+    // Edges. Directed edges end in an arrowhead at the target's rim; when both directions
+    // exist they bend apart so each stays visible.
     const pathLabels = [];
+    const keys = new Set(edges.value.map(e => lineKey(e.source, e.target)));
     for (const edge of edges.value) {
         const s = byId.get(edge.source);
         const t = byId.get(edge.target);
-        if (!s || !t) continue;
+        if (!s || !t || s === t) continue;
 
         let color = COLORS.edge, width = 1.5;
-        if (v.kind === 'path' && v.edges.has(edgeKey(s.id, t.id))) {
+        const key = lineKey(s.id, t.id);
+        const onPath = v.kind === 'path' && v.edges.has(key);
+        if (onPath) {
             color = COLORS.path; width = 3;
-            pathLabels.push({ x: (s.x + t.x) / 2, y: (s.y + t.y) / 2, w: v.edges.get(edgeKey(s.id, t.id)) ?? edge.weight });
         } else if (v.kind === 'community') {
             const cs = v.colorOf.get(s.id);
             if (cs && cs === v.colorOf.get(t.id)) { color = cs + '66'; width = 2; }
         }
 
+        const dx = t.x - s.x, dy = t.y - s.y, d = Math.hypot(dx, dy) || 1;
+        const bend = isDirected.value && keys.has(directedKey(t.id, s.id)) ? Math.min(30, d * 0.2) : 0;
+        const cx = (s.x + t.x) / 2 - (dy / d) * bend, cy = (s.y + t.y) / 2 + (dx / d) * bend;
+
         c.beginPath();
         c.moveTo(s.x, s.y);
-        c.lineTo(t.x, t.y);
+        let endX = t.x, endY = t.y;
+        if (isDirected.value) {
+            // Stop at the target's rim, along the curve's final direction
+            const ex = t.x - cx, ey = t.y - cy, el = Math.hypot(ex, ey) || 1;
+            const rim = nodeStyle(t, v).r / z;
+            endX = t.x - (ex / el) * rim; endY = t.y - (ey / el) * rim;
+        }
+        c.quadraticCurveTo(cx, cy, endX, endY);
         c.strokeStyle = color;
         c.lineWidth = width / z;
         c.stroke();
+
+        if (isDirected.value) {
+            const ex = endX - cx, ey = endY - cy, el = Math.hypot(ex, ey) || 1;
+            const ux = ex / el, uy = ey / el, len = (onPath ? 12 : 9) / z, half = len * 0.55;
+            c.beginPath();
+            c.moveTo(endX, endY);
+            c.lineTo(endX - ux * len - uy * half, endY - uy * len + ux * half);
+            c.lineTo(endX - ux * len + uy * half, endY - uy * len - ux * half);
+            c.closePath();
+            c.fillStyle = color;
+            c.fill();
+        }
+
+        if (onPath) {
+            // Midpoint of the curve
+            pathLabels.push({ x: 0.25 * s.x + 0.5 * cx + 0.25 * t.x, y: 0.25 * s.y + 0.5 * cy + 0.25 * t.y,
+                w: v.edges.get(key) ?? edge.weight });
+        }
     }
 
     // Weights are only shown on the highlighted path, to keep the graph readable
@@ -473,10 +507,8 @@ const handleContextMenu = (e) => {
 const pendingEdges = new Set();
 
 const createEdge = async (sourceId, targetId) => {
-    const key = isDirected.value ? directedKey(sourceId, targetId) : edgeKey(sourceId, targetId);
-    const duplicate = isDirected.value
-        ? edges.value.find(e => e.source === sourceId && e.target === targetId)
-        : edges.value.find(e => edgeKey(e.source, e.target) === key);
+    const key = lineKey(sourceId, targetId);
+    const duplicate = edges.value.find(e => lineKey(e.source, e.target) === key);
     if (duplicate || pendingEdges.has(key) || !graphId.value) return;
 
     const source = nodes.value.find(n => n.id === sourceId);
@@ -534,7 +566,7 @@ const buildView = (algo, data) => {
         // Path edge -> the weight of the step the path actually takes
         const pathEdges = new Map();
         for (let i = 0; i < ids.length - 1; i++) {
-            pathEdges.set(edgeKey(ids[i], ids[i + 1]), lookupWeight(ids[i], ids[i + 1]));
+            pathEdges.set(lineKey(ids[i], ids[i + 1]), lookupWeight(ids[i], ids[i + 1]));
         }
         return { kind: 'path', ids: new Set(ids), edges: pathEdges, first: ids[0], last: ids[ids.length - 1] };
     }
@@ -728,9 +760,9 @@ const fetchAllPages = async (resource) => {
 };
 
 // Backend edges look like { source: { id, ... }, target: { id, ... }, weight }.
-// The API lists an undirected edge once; edges are drawn without arrowheads, so keep
-// only one line per node pair (A->B and B->A in a directed graph share it too).
-/** One drawn line per node pair, showing the lightest of any parallel edges; fills minWeights. */
+// The API lists an undirected edge once. Keep one drawn line per node pair (per direction
+// in a directed graph), showing the lightest of any parallel edges.
+/** One drawn line per lineKey with the lightest weight of its parallel edges; fills minWeights. */
 const toCanvasEdges = (serverEdges) => {
     minWeights = new Map();
     const byPair = new Map();
@@ -739,7 +771,7 @@ const toCanvasEdges = (serverEdges) => {
         const target = e.target?.id;
         if (!source || !target) continue;
         recordWeight(source, target, e.weight);
-        const key = edgeKey(source, target);
+        const key = lineKey(source, target);
         const existing = byPair.get(key);
         if (!existing) byPair.set(key, { source, target, weight: e.weight });
         else if (e.weight < existing.weight) existing.weight = e.weight;
@@ -770,12 +802,12 @@ const afterGraphLoaded = () => {
     emitGraphUpdated();
 };
 
-const seedRandomGraph = async () => {
+const seedRandomGraph = async (directed = false) => {
     emit('loading', true);
     try {
-        const response = await axios.post(`${apiBase}/seed/random?nodes=30&edges=60`);
+        const response = await axios.post(`${apiBase}/seed/random?nodes=30&edges=60&directed=${directed}`);
         switchGraph(response.data.id);
-        isDirected.value = false;
+        isDirected.value = directed;
         await fetchGraphData();
         afterGraphLoaded();
     } catch (e) {
@@ -799,7 +831,8 @@ const loadGraphId = async (id, directed = false) => {
     }
 };
 
-const clearGraph = async () => {
+/** Starts an empty graph, of the same kind as the current one unless told otherwise. */
+const clearGraph = async (directed = isDirected.value) => {
     nodes.value = [];
     edges.value = [];
     minWeights = new Map();
@@ -807,7 +840,7 @@ const clearGraph = async () => {
     view.value = { kind: 'none' };
     camera.value = { x: 0, y: 0, zoom: 1 };
     requestRedraw();
-    await createGraph();
+    await createGraph(directed);
     emitGraphUpdated();
 };
 
@@ -839,7 +872,7 @@ defineExpose({ runAlgorithm, clearGraph, clearResult, seedRandomGraph, loadGraph
             </button>
         </div>
 
-        <p class="hint">Click to add a node · Click two nodes to connect · Ctrl + drag to pan</p>
+        <p class="hint">Click to add a node · {{ isDirected ? 'Click a node, then another, to add an edge from the first' : 'Click two nodes to connect' }} · Ctrl + drag to pan</p>
     </div>
 </template>
 

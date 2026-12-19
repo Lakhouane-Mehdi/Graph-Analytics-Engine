@@ -132,7 +132,14 @@ const handleClear = () => {
 };
 
 const handleSeed = () => {
-    graphCanvasRef.value?.seedRandomGraph();
+    graphCanvasRef.value?.seedRandomGraph(isDirected.value);
+    resetResults();
+};
+
+// Switching kind starts a new random graph of that kind, like the Seed button does
+const setDirected = (directed) => {
+    if (directed === isDirected.value) return;
+    graphCanvasRef.value?.seedRandomGraph(directed);
     resetResults();
 };
 
@@ -299,6 +306,19 @@ const handleLoad = async () => {
       </div>
 
       <div class="toolbar">
+        <div class="segmented kind" role="radiogroup" aria-label="Graph kind">
+          <button
+            v-for="[directed, label] in [[false, 'Undirected'], [true, 'Directed']]"
+            :key="label"
+            role="radio"
+            :aria-checked="isDirected === directed"
+            :class="['seg', { active: isDirected === directed }]"
+            :title="isDirected === directed ? `This graph is ${label.toLowerCase()}` : `New random ${label.toLowerCase()} graph`"
+            :disabled="isLoading"
+            @click="setDirected(directed)"
+          >{{ label }}</button>
+        </div>
+        <span class="divider" aria-hidden="true"></span>
         <button class="icon-btn" aria-label="Generate random graph" title="Generate random graph" :disabled="isLoading" @click="handleSeed">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
         </button>
@@ -407,7 +427,7 @@ const handleLoad = async () => {
           <div class="tiles">
             <div class="tile">
               <p class="tile-label">Total cost</p>
-              <p class="tile-value accent-path">{{ Number.isFinite(lastDistance) ? lastDistance.toFixed(2) : 'Unreachable' }}</p>
+              <p :class="['tile-value', 'accent-path', { 'tile-text': !Number.isFinite(lastDistance) }]">{{ Number.isFinite(lastDistance) ? lastDistance.toFixed(2) : 'Unreachable' }}</p>
             </div>
             <div class="tile">
               <p class="tile-label">Hops</p>
@@ -650,6 +670,9 @@ const handleLoad = async () => {
 }
 .seg.active { background: var(--raised); color: var(--text); }
 
+.segmented.kind { padding: 3px; }
+.segmented.kind .seg { min-height: 30px; padding: 0 10px; font-size: 12px; }
+
 .control {
   display: flex;
   flex-direction: column;
@@ -730,6 +753,8 @@ const handleLoad = async () => {
   color: var(--text);
 }
 .accent-path { color: #F5B160; }
+/* Words don't fit the number size in a narrow tile */
+.tile-value.tile-text { font-size: 15px; line-height: 26px; overflow-wrap: anywhere; }
 
 .sub {
   margin: 0;

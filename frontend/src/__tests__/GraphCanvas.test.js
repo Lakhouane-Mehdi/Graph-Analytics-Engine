@@ -166,6 +166,32 @@ describe('GraphCanvas', () => {
         wrapper.unmount();
     });
 
+    it('keeps both directions of a directed pair and highlights only the one a path takes', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+        axios.post.mockClear();
+
+        const directedEdges = [
+            { source: { id: 'A' }, target: { id: 'B' }, weight: 4 },
+            { source: { id: 'B' }, target: { id: 'A' }, weight: 1 },
+        ];
+        axios.get.mockImplementation(async (url) => ({ data: url.endsWith('/nodes') ? serverNodes : directedEdges }));
+        await wrapper.vm.seedRandomGraph(true);
+        await flushPromises();
+        expect(axios.post.mock.calls[0][0]).toContain('directed=true');
+        const [, meta] = wrapper.emitted('graph-updated').at(-1);
+        expect(meta).toMatchObject({ edgeCount: 2, directed: true });
+
+        // A->B costs 4 even though B->A costs 1: direction matters
+        axios.post.mockImplementation(async (url) => url.includes('dijkstra')
+            ? { data: { result: { pathNodeIds: ['A', 'B'], totalCost: 4 }, executionTimeMs: 0 } }
+            : { data: {} });
+        await wrapper.vm.runAlgorithm('dijkstra', 'A', 'B');
+        await flushPromises();
+        expect(wrapper.emitted('algorithm-complete').at(-1)[0].steps.map(s => s.weight)).toEqual([null, 4]);
+        wrapper.unmount();
+    });
+
     it('creates a node on the backend when the canvas is clicked', async () => {
         const wrapper = mount(GraphCanvas);
         await flushPromises();
