@@ -9,7 +9,7 @@ COPY src src
 RUN chmod +x mvnw && ./mvnw package -DskipTests -B
 
 # ---------- Stage 2: Build frontend ----------
-FROM node:20-alpine AS build-frontend
+FROM node:22-alpine AS build-frontend
 
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
@@ -22,9 +22,18 @@ FROM eclipse-temurin:21-jre AS runtime
 
 WORKDIR /app
 
+# Run as an unprivileged user. graph-data is created here, owned by that user, so a new
+# named volume mounted on it starts with the right owner.
+RUN groupadd --system app && useradd --system --gid app --no-create-home app \
+    && mkdir -p /app/graph-data && chown app:app /app/graph-data
+
 COPY --from=build-backend /build/target/*.jar app.jar
 COPY --from=build-frontend /build/dist /app/static
 
+USER app
 EXPOSE 8080
+
+# Graphs live on the heap: let it use most of the container's memory (the JVM default is 25%)
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
 
 ENTRYPOINT ["java", "-jar", "app.jar"]

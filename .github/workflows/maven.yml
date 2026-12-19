@@ -60,6 +60,8 @@ jobs:
         if grep -q 'localhost:8080' bundle.js; then
           echo "frontend bundle hardcodes localhost:8080"; exit 1
         fi
+        # The app runs as an unprivileged user
+        test "$(docker compose exec -T app id -u)" != 0
         # A saved graph survives recreating the container (named volume)
         id=$(curl -fsS -X POST 'localhost:8080/api/graphs/seed/random?nodes=20&edges=40' | jq -r .id)
         curl -fsS -X POST "localhost:8080/api/graphs/$id/save?filename=ci-smoke.json"
