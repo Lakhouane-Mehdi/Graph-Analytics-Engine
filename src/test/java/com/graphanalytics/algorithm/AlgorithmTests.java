@@ -267,6 +267,64 @@ class AlgorithmTests {
     }
 
     @Test
+    void testClosenessConnectedGraphKeepsClassicFormula() {
+        // A--B--C with weights 1 and 2: B sums 1 + 2 = 3, so (3 - 1) / 3
+        Map<String, Double> result = new ClosenessCentralityAlgorithm().execute(graphOf(false,
+                new String[][]{{"A", "B", "1"}, {"B", "C", "2"}}));
+
+        assertEquals(2.0 / 3.0, result.get("B"), 1e-9);
+        assertEquals(2.0 / 4.0, result.get("A"), 1e-9); // 1 + 3
+        assertEquals(2.0 / 5.0, result.get("C"), 1e-9); // 2 + 3
+    }
+
+    @Test
+    void testClosenessIsNotZeroWhenGraphIsDisconnected() {
+        // Two components, A--B--C and D--E, plus isolated F (n = 6)
+        AdjacencyListGraph graph = graphOf(false, new String[][]{
+                {"A", "B", "1"}, {"B", "C", "1"}, {"D", "E", "1"}});
+        graph.addNode(new Node("F"));
+
+        Map<String, Double> result = new ClosenessCentralityAlgorithm().execute(graph);
+
+        // B reaches 2 of 5 others at total distance 2: (2/5) * (2/2)
+        assertEquals(0.4, result.get("B"), 1e-9);
+        // A reaches 2 at total distance 3: (2/5) * (2/3)
+        assertEquals(4.0 / 15.0, result.get("A"), 1e-9);
+        // D reaches 1 at distance 1: (1/5) * 1
+        assertEquals(0.2, result.get("D"), 1e-9);
+        assertEquals(0.0, result.get("F"), 1e-9);
+        assertTrue(result.get("B") > result.get("A"));
+        assertTrue(result.get("A") > result.get("D"));
+    }
+
+    @Test
+    void testClosenessDirectedFollowsOutgoingEdges() {
+        // A -> B -> C: C reaches nothing, A reaches everything
+        AdjacencyListGraph graph = graphOf(true, new String[][]{{"A", "B", "1"}, {"B", "C", "1"}});
+
+        Map<String, Double> result = new ClosenessCentralityAlgorithm().execute(graph);
+
+        assertEquals(2.0 / 3.0, result.get("A"), 1e-9); // (2/2) * (2/3)
+        assertEquals(0.5, result.get("B"), 1e-9);       // (1/2) * (1/1)
+        assertEquals(0.0, result.get("C"), 1e-9);
+    }
+
+    private static AdjacencyListGraph graphOf(boolean directed, String[][] edges) {
+        AdjacencyListGraph graph = new AdjacencyListGraph(directed);
+        for (String[] e : edges) {
+            graph.addNode(new Node(e[0]));
+            graph.addNode(new Node(e[1]));
+            double w = Double.parseDouble(e[2]);
+            if (directed) {
+                graph.addEdge(e[0], e[1], w);
+            } else {
+                graph.addUndirectedEdge(e[0], e[1], w);
+            }
+        }
+        return graph;
+    }
+
+    @Test
     void testBetweennessCentralityUnweighted() {
         AdjacencyListGraph graph = new AdjacencyListGraph(false);
         graph.addNode(new Node("A"));

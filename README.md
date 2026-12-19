@@ -17,7 +17,8 @@ tolerance.
 
 **Community** — Louvain modularity optimization.
 
-**Centrality** — Closeness, and Betweenness via Brandes' algorithm for both
+**Centrality** — Closeness (Wasserman–Faust, so disconnected graphs still get
+scores), and Betweenness via Brandes' algorithm for both
 weighted and unweighted graphs.
 
 Each one is a separate strategy class, so adding another means implementing the
