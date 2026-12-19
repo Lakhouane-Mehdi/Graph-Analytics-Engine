@@ -196,4 +196,22 @@ class GraphInputTest {
             Files.delete(blocked);
         }
     }
+
+    @Test
+    void anUnreachableTargetCostsTheStringInfinity() throws Exception {
+        // JSON has no Infinity literal: the cost must stay a string the frontend can read
+        String id = createGraph(false);
+        addEdges(id, "[{\"source\":\"A\",\"target\":\"B\"}]");
+        mockMvc.perform(post("/api/graphs/{id}/nodes", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[{\"id\":\"Z\"}]"))
+                .andExpect(status().isOk());
+        String body = mockMvc.perform(post("/api/graphs/{id}/algorithms/shortest-path/dijkstra", id)
+                        .param("source", "A").param("target", "Z"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.totalCost").value("Infinity"))
+                .andExpect(jsonPath("$.result.pathNodeIds", hasSize(0)))
+                .andReturn().getResponse().getContentAsString();
+        objectMapper.readTree(body); // and the whole body is valid JSON
+    }
 }
