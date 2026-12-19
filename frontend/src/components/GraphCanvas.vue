@@ -17,6 +17,14 @@ const size = ref({ w: 0, h: 0 });
 
 const nodes = ref([]);
 const edges = ref([]);
+// Lightest weight per direction ("a>b"), from every server edge before parallel edges are merged
+// for drawing. Shortest paths always take the lightest of parallel edges.
+let minWeights = new Map();
+const directedKey = (a, b) => `${a}>${b}`;
+const recordWeight = (a, b, w) => {
+    const key = directedKey(a, b);
+    if (!minWeights.has(key) || w < minWeights.get(key)) minWeights.set(key, w);
+};
 const selectedNodeId = ref(null);
 // How the last algorithm result is drawn on the graph (see setView*)
 const view = ref({ kind: 'none' });
@@ -239,7 +247,7 @@ const draw = () => {
         let color = COLORS.edge, width = 1.5;
         if (v.kind === 'path' && v.edges.has(edgeKey(s.id, t.id))) {
             color = COLORS.path; width = 3;
-            pathLabels.push({ x: (s.x + t.x) / 2, y: (s.y + t.y) / 2, w: edge.weight });
+            pathLabels.push({ x: (s.x + t.x) / 2, y: (s.y + t.y) / 2, w: v.edges.get(edgeKey(s.id, t.id)) ?? edge.weight });
         } else if (v.kind === 'community') {
             const cs = v.colorOf.get(s.id);
             if (cs && cs === v.colorOf.get(t.id)) { color = cs + '66'; width = 2; }
@@ -467,6 +475,8 @@ const createEdge = async (sourceId, targetId) => {
 
     const distance = Math.hypot(source.x - target.x, source.y - target.y) / 10;
     edges.value.push({ source: sourceId, target: targetId, weight: distance });
+    recordWeight(sourceId, targetId, distance);
+    if (!isDirected.value) recordWeight(targetId, sourceId, distance);
     clearResult();
     emitGraphUpdated();
 
@@ -495,19 +505,20 @@ const normalise = (scores) => {
 };
 
 const lookupWeight = (a, b) => {
-    let best = null;
-    for (const e of edges.value) {
-        const match = (e.source === a && e.target === b) || (!isDirected.value && e.source === b && e.target === a);
-        if (match && (best === null || e.weight < best)) best = e.weight;
-    }
-    return best;
+    const forward = minWeights.get(directedKey(a, b));
+    const backward = isDirected.value ? undefined : minWeights.get(directedKey(b, a));
+    const candidates = [forward, backward].filter(w => w !== undefined);
+    return candidates.length ? Math.min(...candidates) : null;
 };
 
 const buildView = (algo, data) => {
     if (algo === 'dijkstra' || algo === 'astar') {
         const ids = data?.pathNodeIds || [];
-        const pathEdges = new Set();
-        for (let i = 0; i < ids.length - 1; i++) pathEdges.add(edgeKey(ids[i], ids[i + 1]));
+        // Path edge -> the weight of the step the path actually takes
+        const pathEdges = new Map();
+        for (let i = 0; i < ids.length - 1; i++) {
+            pathEdges.set(edgeKey(ids[i], ids[i + 1]), lookupWeight(ids[i], ids[i + 1]));
+        }
         return { kind: 'path', ids: new Set(ids), edges: pathEdges, first: ids[0], last: ids[ids.length - 1] };
     }
     if (algo === 'bfs' || algo === 'dfs') {
@@ -699,19 +710,21 @@ const fetchAllPages = async (resource) => {
 // Backend edges look like { source: { id, ... }, target: { id, ... }, weight }.
 // Undirected graphs store each edge in both directions; edges are drawn without
 // arrowheads, so keep only one line per node pair.
+/** One drawn line per node pair, showing the lightest of any parallel edges; fills minWeights. */
 const toCanvasEdges = (serverEdges) => {
-    const seen = new Set();
-    const result = [];
+    minWeights = new Map();
+    const byPair = new Map();
     for (const e of serverEdges) {
         const source = e.source?.id;
         const target = e.target?.id;
         if (!source || !target) continue;
+        recordWeight(source, target, e.weight);
         const key = edgeKey(source, target);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        result.push({ source, target, weight: e.weight });
+        const existing = byPair.get(key);
+        if (!existing) byPair.set(key, { source, target, weight: e.weight });
+        else if (e.weight < existing.weight) existing.weight = e.weight;
     }
-    return result;
+    return [...byPair.values()];
 };
 
 const fetchGraphData = async () => {
@@ -768,6 +781,7 @@ const loadGraphId = async (id) => {
 const clearGraph = async () => {
     nodes.value = [];
     edges.value = [];
+    minWeights = new Map();
     selectedNodeId.value = null;
     view.value = { kind: 'none' };
     camera.value = { x: 0, y: 0, zoom: 1 };

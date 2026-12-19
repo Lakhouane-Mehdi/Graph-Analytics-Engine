@@ -52,7 +52,7 @@ const sourceNodeId = ref('');
 const targetNodeId = ref('');
 
 const graphStats = computed(() =>
-    `${availableNodes.value.length} nodes · ${edgeCount.value} edges · ${isDirected.value ? 'directed' : 'undirected'}`);
+    `${availableNodes.value.length} ${availableNodes.value.length === 1 ? 'node' : 'nodes'} · ${edgeCount.value} ${edgeCount.value === 1 ? 'edge' : 'edges'} · ${isDirected.value ? 'directed' : 'undirected'}`);
 
 const labelOf = (id) => availableNodes.value.find(n => n.id === id)?.label || String(id).substring(0, 6);
 
@@ -450,7 +450,7 @@ const handleLoad = async () => {
             <div class="community-head">
               <span class="swatch" :style="{ background: c.color }" aria-hidden="true"></span>
               <span class="community-name">Community {{ idx + 1 }}</span>
-              <span class="mono muted">{{ c.members.length }} nodes</span>
+              <span class="mono muted">{{ c.members.length }} {{ c.members.length === 1 ? 'node' : 'nodes' }}</span>
             </div>
             <p class="members">{{ c.members.map(labelOf).join('  ') }}</p>
           </li>

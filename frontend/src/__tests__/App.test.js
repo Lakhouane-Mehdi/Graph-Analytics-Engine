@@ -61,7 +61,7 @@ describe('App.vue', () => {
     it('shows graph stats from the canvas', async () => {
         wrapper.vm.onGraphUpdated([{ id: 'A', label: 'A' }, { id: 'B', label: 'B' }], { edgeCount: 1, directed: false });
         await wrapper.vm.$nextTick();
-        expect(wrapper.find('.stats').text()).toBe('2 nodes · 1 edges · undirected');
+        expect(wrapper.find('.stats').text()).toBe('2 nodes · 1 edge · undirected');
     });
 
     it('shows source and target selectors for shortest path', () => {
