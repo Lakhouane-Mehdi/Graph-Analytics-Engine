@@ -104,6 +104,19 @@ public class GraphStorageService {
         if (dto.getEdges() != null) {
             GraphService.validateEdges(dto.getEdges()); // before creating anything
         }
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        if (dto.getNodes() != null) {
+            for (NodeDto n : dto.getNodes()) {
+                if (n != null && n.getId() != null) ids.add(n.getId());
+            }
+        }
+        if (dto.getEdges() != null) {
+            for (GraphService.EdgeDto e : dto.getEdges()) {
+                ids.add(e.getSource());
+                ids.add(e.getTarget());
+            }
+        }
+        graphService.checkSize(ids.size(), dto.getEdges() == null ? 0 : dto.getEdges().size());
 
         String newGraphId = graphService.createGraph(dto.isDirected());
         AdjacencyListGraph newGraph = graphService.getGraph(newGraphId);

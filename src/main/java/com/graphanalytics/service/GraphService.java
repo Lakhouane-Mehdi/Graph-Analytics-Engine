@@ -34,22 +34,28 @@ public class GraphService {
     private final LongSupplier clock;
     /** Time limit and concurrency cap for PageRank, Louvain, closeness and betweenness. */
     private final AlgorithmGate gate;
+    /** Most nodes and edges one graph may hold, however many requests build it. */
+    private final int maxNodes;
+    private final long maxEdges;
 
     @Autowired
     public GraphService(@Value("${app.graphs.max-count:100}") int maxGraphs,
                         @Value("${app.graphs.idle-ttl-minutes:60}") long idleTtlMinutes,
                         @Value("${app.algorithms.time-limit:30s}") Duration timeLimit,
                         @Value("${app.algorithms.max-concurrent:2}") int maxConcurrent,
-                        @Value("${app.algorithms.queue-wait:5s}") Duration queueWait) {
+                        @Value("${app.algorithms.queue-wait:5s}") Duration queueWait,
+                        @Value("${app.graphs.max-nodes:100000}") int maxNodes,
+                        @Value("${app.graphs.max-edges:500000}") long maxEdges) {
         this(maxGraphs, Duration.ofMinutes(idleTtlMinutes).toMillis(), System::currentTimeMillis,
-                new AlgorithmGate(timeLimit, maxConcurrent, queueWait));
+                new AlgorithmGate(timeLimit, maxConcurrent, queueWait), maxNodes, maxEdges);
     }
 
     GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock) {
-        this(maxGraphs, idleTtlMillis, clock, AlgorithmGate.UNLIMITED);
+        this(maxGraphs, idleTtlMillis, clock, AlgorithmGate.UNLIMITED, Integer.MAX_VALUE, Long.MAX_VALUE);
     }
 
-    GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock, AlgorithmGate gate) {
+    GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock, AlgorithmGate gate,
+                 int maxNodes, long maxEdges) {
         if (maxGraphs < 1) {
             throw new IllegalArgumentException("app.graphs.max-count must be at least 1.");
         }
@@ -57,6 +63,35 @@ public class GraphService {
         this.idleTtlMillis = idleTtlMillis;
         this.clock = clock;
         this.gate = gate;
+        this.maxNodes = maxNodes;
+        this.maxEdges = maxEdges;
+    }
+
+    /** Edges as the API lists them: an undirected edge (stored both ways) counts once. */
+    private static long edgeCount(AdjacencyListGraph graph) {
+        long entries = graph.getEdgeCount();
+        return graph.isDirected() ? entries : entries / 2;
+    }
+
+    /**
+     * Rejects a graph of this size. Checked before a request changes anything, so a refused
+     * request adds nothing. (Two concurrent requests to one graph can each pass the check and
+     * overshoot by at most one request's worth, which the per-request caps bound.)
+     */
+    public void checkSize(long nodes, long edges) {
+        if (nodes > maxNodes) {
+            throw new IllegalArgumentException("A graph can have at most " + maxNodes
+                    + " nodes (app.graphs.max-nodes); this would make " + nodes + ".");
+        }
+        if (edges > maxEdges) {
+            throw new IllegalArgumentException("A graph can have at most " + maxEdges
+                    + " edges (app.graphs.max-edges); this would make " + edges + ".");
+        }
+    }
+
+    /** How many of these ids the graph doesn't have yet. */
+    private static long newIds(AdjacencyListGraph graph, java.util.Collection<String> ids) {
+        return ids.stream().distinct().filter(id -> graph.getNode(id).isEmpty()).count();
     }
 
     public String createGraph(boolean isDirected) {
@@ -102,6 +137,7 @@ public class GraphService {
     }
 
     public String seedRandomGraph(boolean isDirected, int numNodes, int numEdges) {
+        checkSize(numNodes, numEdges);
         String id = createGraph(isDirected);
         AdjacencyListGraph graph = getGraphOrThrow(id);
 
@@ -145,6 +181,12 @@ public class GraphService {
     public void addEdges(String graphId, List<EdgeDto> edges) {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         validateEdges(edges);
+        List<String> endpoints = new java.util.ArrayList<>(edges.size() * 2);
+        for (EdgeDto edge : edges) {
+            endpoints.add(edge.getSource());
+            endpoints.add(edge.getTarget());
+        }
+        checkSize(graph.getNodeCount() + newIds(graph, endpoints), edgeCount(graph) + edges.size());
 
         for (EdgeDto edge : edges) {
             // Ensure nodes exist before adding edges
@@ -175,6 +217,9 @@ public class GraphService {
                 throw new IllegalArgumentException("Every node needs a non-empty id.");
             }
         }
+
+        checkSize(graph.getNodeCount() + newIds(graph, nodes.stream().map(dto -> dto.getId()).toList()),
+                edgeCount(graph));
 
         for (NodeDto dto : nodes) {
             graph.addNode(new Node(dto.getId())); // no-op if it already exists

@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ "main", "master" ]
 
+# The jobs only read the code; the token gets no write access.
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
