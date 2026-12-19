@@ -119,7 +119,11 @@ docker compose up --build
 
 Saved graphs go to a `graph-data` volume, so they survive rebuilding the
 container. CI builds this image, saves a graph, recreates the container and
-loads it back.
+loads it back, then runs browser tests against it with Playwright: shortest
+path, communities, rankings, a directed graph, adding a node, save and load.
+Any browser console error fails them. To run them locally against a running
+app: `cd frontend && npm run test:e2e` (`E2E_CHANNEL=msedge` or `chrome` reuses
+an installed browser).
 
 ## API
 
