@@ -19,8 +19,9 @@ A\* using Euclidean distance as the heuristic.
 **Ranking** — PageRank, iterative, with a damping factor and a convergence
 tolerance.
 
-**Community** — Louvain local moving, with Leicht–Newman modularity for
-directed graphs; results are deterministic.
+**Community** — Multi-level Louvain (local moving, aggregation and a
+refinement pass), with Leicht–Newman modularity for directed graphs; results
+are deterministic.
 
 **Centrality** — Closeness (Wasserman–Faust, so disconnected graphs still get
 scores), and Betweenness via Brandes' algorithm for both

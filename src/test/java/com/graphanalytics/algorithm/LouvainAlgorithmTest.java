@@ -99,6 +99,82 @@ class LouvainAlgorithmTest {
     }
 
     @Test
+    void mergingAnyTwoNeighbouringCommunitiesNeverHelps() {
+        // What aggregation adds over a single local-moving level: no whole community can
+        // join a neighbouring one and raise modularity.
+        for (boolean directed : new boolean[]{false, true}) {
+            for (long seed = 1; seed <= 30; seed++) {
+                AdjacencyListGraph graph = randomGraph(directed, 40, 90, !directed, seed);
+                Map<String, String> comm = new LouvainAlgorithm().execute(graph);
+                double q = modularity(graph, comm);
+
+                for (String a : new TreeSet<>(comm.values())) {
+                    for (String b : neighbourCommunities(graph, comm, a)) {
+                        Map<String, String> merged = new HashMap<>(comm);
+                        merged.replaceAll((node, c) -> c.equals(a) ? b : c);
+                        double gain = modularity(graph, merged) - q;
+                        assertTrue(gain <= 1e-9, (directed ? "directed" : "undirected") + " seed " + seed
+                                + ": merging " + a + " into " + b + " gains " + gain);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void findsPlantedCommunities() {
+        int groups = 4, perGroup = 12;
+        for (long seed = 1; seed <= 5; seed++) {
+            Random rand = new Random(seed);
+            AdjacencyListGraph graph = new AdjacencyListGraph(false);
+            for (int i = 0; i < groups * perGroup; i++) graph.addNode(new Node(String.format("N%02d", i)));
+            for (int i = 0; i < groups * perGroup; i++) {
+                for (int j = i + 1; j < groups * perGroup; j++) {
+                    boolean same = i / perGroup == j / perGroup;
+                    if (rand.nextDouble() < (same ? 0.6 : 0.02)) {
+                        graph.addUndirectedEdge(String.format("N%02d", i), String.format("N%02d", j), 1.0);
+                    }
+                }
+            }
+
+            Map<String, String> comm = new LouvainAlgorithm().execute(graph);
+
+            for (int i = 0; i < groups * perGroup; i++) {
+                String expected = String.format("N%02d", (i / perGroup) * perGroup); // smallest id in the group
+                assertEquals(expected, comm.get(String.format("N%02d", i)), "seed " + seed + ", node " + i);
+            }
+        }
+    }
+
+    @Test
+    void resultsAreTheSameOnALargerGraph() {
+        // A bigger graph goes through several aggregation levels; run it twice and on a copy
+        // with shuffled edges.
+        List<int[]> edges = new ArrayList<>();
+        Random rand = new Random(99);
+        for (int i = 0; i < 3000; i++) {
+            int a = rand.nextInt(1000), b = rand.nextInt(1000);
+            if (a != b) edges.add(new int[]{a, b});
+        }
+        Map<String, String> first = null;
+        for (long shuffle = 0; shuffle < 3; shuffle++) {
+            List<int[]> order = new ArrayList<>(edges);
+            Collections.shuffle(order, new Random(shuffle));
+            AdjacencyListGraph graph = new AdjacencyListGraph(false);
+            for (int i = 0; i < 1000; i++) graph.addNode(new Node("N" + i));
+            for (int[] e : order) graph.addUndirectedEdge("N" + e[0], "N" + e[1], 1.0);
+
+            Map<String, String> result = new LouvainAlgorithm().execute(graph);
+            if (first == null) {
+                first = result;
+                assertTrue(modularity(graph, result) > 0.3, "modularity " + modularity(graph, result));
+            } else {
+                assertEquals(first, result, "edge order " + shuffle);
+            }
+        }
+    }
+
+    @Test
     void emptyAndEdgelessGraphsKeepEveryNodeAlone() {
         AdjacencyListGraph graph = new AdjacencyListGraph(true);
         graph.addNode(new Node("A"));
@@ -148,6 +224,17 @@ class LouvainAlgorithmTest {
         double expected = 0;
         for (String c : sumOut.keySet()) expected += sumOut.get(c) * sumIn.getOrDefault(c, 0.0);
         return inside / total - expected / (total * total);
+    }
+
+    private static Set<String> neighbourCommunities(AdjacencyListGraph graph, Map<String, String> comm, String c) {
+        Set<String> result = new TreeSet<>();
+        for (Node node : graph.getNodes()) {
+            if (!comm.get(node.getId()).equals(c)) continue;
+            for (Edge e : graph.getEdges(node.getId())) result.add(comm.get(e.getTarget().getId()));
+            for (Edge e : graph.getIncomingEdges(node.getId())) result.add(comm.get(e.getSource().getId()));
+        }
+        result.remove(c);
+        return result;
     }
 
     private static void add(Map<String, Double> map, String key, double delta) {

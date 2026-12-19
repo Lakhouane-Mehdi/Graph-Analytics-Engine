@@ -7,8 +7,20 @@ import com.graphanalytics.domain.Node;
 import java.util.*;
 
 /**
- * Local-moving phase of the Louvain algorithm (no aggregation into super-nodes).
+ * Multi-level Louvain community detection.
  * Returns a mapping of node id to community id; each community is named after its smallest node id.
+ *
+ * <p>Each level runs two phases:
+ * <ol>
+ *   <li><b>Local moving</b>: nodes move one at a time to the neighbouring community with the
+ *       largest modularity gain (or out on their own) until no move helps.</li>
+ *   <li><b>Aggregation</b>: each community becomes a single node. Edges inside it become a
+ *       self-loop and edges between two communities are summed, so modularity is unchanged.</li>
+ * </ol>
+ * Levels repeat until local moving changes nothing. Then a refinement pass lets single
+ * original nodes move again (aggregation locks them into their community); if any move,
+ * the whole process repeats. At the end no single node and no whole community can move
+ * to a neighbouring community and raise modularity.
  *
  * <p>Undirected graphs use Newman's modularity; directed graphs use the Leicht–Newman
  * directed modularity, which looks at outgoing and incoming weights separately.
@@ -23,12 +35,19 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
     /** Gains smaller than this (relative to the total weight) are treated as rounding noise. */
     private static final double EPSILON = 1e-9;
 
-    /** Internal name for a community a node starts on its own mid-run; never a valid node id clash. */
-    private static final String SINGLETON_PREFIX = "\u0000solo-";
+    /**
+     * Safety cap on refine-and-aggregate rounds. Every move raises modularity by more than the
+     * threshold, so this is never reached in practice.
+     */
+    private static final int MAX_ROUNDS = 100;
 
     private final double resolution;
     private final int maxIterations;
 
+    /**
+     * @param resolution    γ in the modularity formula; above 1 favours smaller communities
+     * @param maxIterations most local-moving passes over all nodes per level
+     */
     public LouvainAlgorithm(double resolution, int maxIterations) {
         this.resolution = resolution;
         this.maxIterations = maxIterations;
@@ -40,119 +59,197 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
 
     @Override
     public Map<String, String> execute(AdjacencyListGraph graph) {
-        boolean directed = graph.isDirected();
-
-        List<String> nodeIds = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
         for (Node node : graph.getNodes()) {
-            nodeIds.add(node.getId());
+            ids.add(node.getId());
         }
-        Collections.sort(nodeIds);
+        Collections.sort(ids);
 
-        Map<String, String> communities = new HashMap<>();
-        // Undirected: kOut is the degree and kIn is unused.
-        Map<String, Double> kOut = new HashMap<>();
-        Map<String, Double> kIn = new HashMap<>();
-        // Per community: sum of kOut (and of kIn when directed) over its members.
-        Map<String, Double> totOut = new HashMap<>();
-        Map<String, Double> totIn = new HashMap<>();
+        Level base = Level.from(graph, ids);
+        // membership[i]: the community of original node i, numbered 0..count-1
+        int[] membership = singletons(base.n);
 
-        double total = 0.0; // sum of all adjacency entries
-        for (String id : nodeIds) {
-            communities.put(id, id);
-            double out = sumWeights(graph.getEdges(id));
-            double in = directed ? sumWeights(graph.getIncomingEdges(id)) : 0.0;
-            kOut.put(id, out);
-            kIn.put(id, in);
-            totOut.put(id, out);
-            totIn.put(id, in);
-            total += out;
+        if (base.m > 0) {
+            for (int round = 0; round < MAX_ROUNDS; round++) {
+                multiLevel(base, membership);
+
+                // Refinement: after aggregation a single node can't leave its community, so let
+                // the original nodes move once more, starting from the result.
+                int[] refined = membership.clone();
+                if (!localMoving(base, refined)) {
+                    break;
+                }
+                renumber(refined);
+                membership = refined;
+            }
         }
 
-        // m: total edge weight. Undirected edges are stored in both directions.
-        double m = directed ? total : total / 2.0;
-        if (m == 0) {
-            return communities;
+        // Name each community after its smallest member (ids are sorted, so the first one seen).
+        Map<Integer, String> names = new HashMap<>();
+        Map<String, String> result = new HashMap<>();
+        for (int i = 0; i < ids.size(); i++) {
+            String id = ids.get(i);
+            result.put(id, names.computeIfAbsent(membership[i], c -> id));
         }
-        double threshold = EPSILON * Math.max(1.0, m);
+        return result;
+    }
 
-        boolean improvement = true;
-        int iter = 0;
-        int nextSingleton = 0;
+    /**
+     * Aggregates the base graph by the current partition, then alternates local moving and
+     * aggregation until local moving changes nothing. Updates membership in place.
+     */
+    private void multiLevel(Level base, int[] membership) {
+        int count = 0;
+        for (int c : membership) {
+            count = Math.max(count, c + 1);
+        }
+        Level level = base.aggregate(membership, count);
+        while (true) {
+            int[] community = singletons(level.n);
+            if (!localMoving(level, community)) {
+                return;
+            }
+            int next = renumber(community);
+            for (int i = 0; i < membership.length; i++) {
+                membership[i] = community[membership[i]];
+            }
+            if (next == level.n) {
+                return; // nothing to merge
+            }
+            level = level.aggregate(community, next);
+        }
+    }
 
-        while (improvement && iter < maxIterations) {
-            improvement = false;
-            iter++;
+    private static int[] singletons(int n) {
+        int[] community = new int[n];
+        for (int i = 0; i < n; i++) {
+            community[i] = i;
+        }
+        return community;
+    }
 
-            for (String nodeId : nodeIds) {
-                String currentComm = communities.get(nodeId);
-                double out = kOut.get(nodeId);
-                double in = kIn.get(nodeId);
+    // ---------- Phase 1: local moving ----------
+
+    /**
+     * Moves nodes of g between communities, starting from the partition in community[]
+     * (ids in 0..n-1), and returns whether any node moved.
+     */
+    private boolean localMoving(Level g, int[] community) {
+        int n = g.n;
+        double[] totOut = new double[n];
+        double[] totIn = new double[n];
+        int[] size = new int[n];
+        for (int i = 0; i < n; i++) {
+            totOut[community[i]] += g.kOut[i];
+            totIn[community[i]] += g.kIn[i];
+            size[community[i]]++;
+        }
+        TreeSet<Integer> empty = new TreeSet<>();
+        for (int c = 0; c < n; c++) {
+            if (size[c] == 0) {
+                empty.add(c);
+            }
+        }
+
+        double threshold = EPSILON * Math.max(1.0, g.m);
+        double[] link = new double[n];       // weight from the node to each community
+        int[] touched = new int[n];          // communities with link > 0 for this node
+        boolean[] isTouched = new boolean[n];
+        boolean anyMove = false;
+
+        for (int pass = 0; pass < maxIterations; pass++) {
+            boolean improvement = false;
+
+            for (int node = 0; node < n; node++) {
+                int current = community[node];
+                double out = g.kOut[node];
+                double in = g.kIn[node];
 
                 // Take the node out of its community.
-                add(totOut, currentComm, -out);
-                add(totIn, currentComm, -in);
-
-                // Weight between the node and each neighbouring community, self-loops excluded.
-                Map<String, Double> linkWeights = new HashMap<>();
-                addLinks(linkWeights, graph.getEdges(nodeId), nodeId, communities, true);
-                if (directed) {
-                    addLinks(linkWeights, graph.getIncomingEdges(nodeId), nodeId, communities, false);
+                totOut[current] -= out;
+                totIn[current] -= in;
+                if (--size[current] == 0) {
+                    empty.add(current);
                 }
 
-                double stayScore = score(linkWeights.getOrDefault(currentComm, 0.0),
-                        currentComm, out, in, totOut, totIn, m, directed);
+                // Weight between the node and each neighbouring community, self-loops excluded.
+                int touchedCount = 0;
+                touchedCount = gatherLinks(g.outStart, g.outTarget, g.outWeight, node, community,
+                        link, touched, isTouched, touchedCount);
+                if (g.directed) {
+                    touchedCount = gatherLinks(g.inStart, g.inSource, g.inWeight, node, community,
+                            link, touched, isTouched, touchedCount);
+                }
+
+                double stayScore = score(link[current], current, out, in, totOut, totIn, g);
 
                 // Gain of each move relative to staying put.
-                Map<String, Double> gains = new HashMap<>();
                 double maxGain = 0.0;
-                for (Map.Entry<String, Double> entry : linkWeights.entrySet()) {
-                    String candidate = entry.getKey();
-                    if (candidate.equals(currentComm)) continue;
-                    double gain = score(entry.getValue(), candidate, out, in, totOut, totIn, m, directed) - stayScore;
-                    gains.put(candidate, gain);
-                    maxGain = Math.max(maxGain, gain);
+                for (int t = 0; t < touchedCount; t++) {
+                    int c = touched[t];
+                    if (c == current) continue;
+                    maxGain = Math.max(maxGain, score(link[c], c, out, in, totOut, totIn, g) - stayScore);
                 }
 
                 // Staying wins unless a move is clearly better. Among moves within the threshold
                 // of the best, take the smallest community id, so ties don't depend on edge order.
-                String bestComm = currentComm;
+                int best = current;
                 double bestGain = 0.0;
                 if (maxGain > threshold) {
-                    for (Map.Entry<String, Double> entry : gains.entrySet()) {
-                        if (entry.getValue() >= maxGain - threshold
-                                && (bestComm.equals(currentComm) || entry.getKey().compareTo(bestComm) < 0)) {
-                            bestComm = entry.getKey();
-                            bestGain = entry.getValue();
+                    for (int t = 0; t < touchedCount; t++) {
+                        int c = touched[t];
+                        if (c == current) continue;
+                        double gain = score(link[c], c, out, in, totOut, totIn, g) - stayScore;
+                        if (gain >= maxGain - threshold && (best == current || c < best)) {
+                            best = c;
+                            bestGain = gain;
                         }
                     }
                 }
 
                 // Being on its own scores 0; take it if that is clearly better than the choice so far.
+                // (A node already alone scores 0 for staying, so this never fires for it.)
                 if (-stayScore > bestGain + threshold) {
-                    bestComm = SINGLETON_PREFIX + (nextSingleton++);
+                    best = empty.first();
                 }
 
-                add(totOut, bestComm, out);
-                add(totIn, bestComm, in);
-                if (!bestComm.equals(currentComm)) {
-                    communities.put(nodeId, bestComm);
+                for (int t = 0; t < touchedCount; t++) {
+                    link[touched[t]] = 0.0;
+                    isTouched[touched[t]] = false;
+                }
+
+                totOut[best] += out;
+                totIn[best] += in;
+                if (size[best]++ == 0) {
+                    empty.remove(best);
+                }
+                if (best != current) {
+                    community[node] = best;
                     improvement = true;
+                    anyMove = true;
                 }
             }
-        }
 
-        return labelBySmallestMember(nodeIds, communities);
+            if (!improvement) {
+                break;
+            }
+        }
+        return anyMove;
     }
 
-    /** Names each community after its smallest node id, so labels don't depend on how it formed. */
-    private static Map<String, String> labelBySmallestMember(List<String> sortedIds, Map<String, String> communities) {
-        Map<String, String> label = new HashMap<>();
-        Map<String, String> result = new HashMap<>();
-        for (String id : sortedIds) {
-            String name = label.computeIfAbsent(communities.get(id), c -> id);
-            result.put(id, name);
+    private static int gatherLinks(int[] start, int[] other, double[] weight, int node, int[] community,
+                                   double[] link, int[] touched, boolean[] isTouched, int touchedCount) {
+        for (int e = start[node]; e < start[node + 1]; e++) {
+            int neighbour = other[e];
+            if (neighbour == node) continue; // self-loop: counts toward k and m, not as a link
+            int c = community[neighbour];
+            if (!isTouched[c]) {
+                isTouched[c] = true;
+                touched[touchedCount++] = c;
+            }
+            link[c] += weight[e];
         }
-        return result;
+        return touchedCount;
     }
 
     /**
@@ -160,35 +257,131 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
      * linking it to that community.
      * Undirected: w - γ·tot·k / 2m.  Directed: w - γ·(kOut·totIn + kIn·totOut) / m.
      */
-    private double score(double linkWeight, String comm, double out, double in,
-                         Map<String, Double> totOut, Map<String, Double> totIn,
-                         double m, boolean directed) {
-        double tOut = totOut.getOrDefault(comm, 0.0);
-        if (!directed) {
-            return linkWeight - resolution * tOut * out / (2 * m);
+    private double score(double linkWeight, int c, double out, double in,
+                         double[] totOut, double[] totIn, Level g) {
+        if (!g.directed) {
+            return linkWeight - resolution * totOut[c] * out / (2 * g.m);
         }
-        double tIn = totIn.getOrDefault(comm, 0.0);
-        return linkWeight - resolution * (out * tIn + in * tOut) / m;
+        return linkWeight - resolution * (out * totIn[c] + in * totOut[c]) / g.m;
     }
 
-    private static void addLinks(Map<String, Double> linkWeights, List<Edge> edges, String nodeId,
-                                 Map<String, String> communities, boolean outgoing) {
-        for (Edge e : edges) {
-            String other = outgoing ? e.getTarget().getId() : e.getSource().getId();
-            if (other.equals(nodeId)) continue; // self-loop: counts toward k and m, not as a link
-            add(linkWeights, communities.get(other), e.getWeight());
+    /**
+     * Renumbers communities to 0..count-1 in order of their smallest member, so the next level's
+     * node order (and with it every tie-break) depends only on the graph. Returns count.
+     */
+    private static int renumber(int[] community) {
+        Map<Integer, Integer> map = new HashMap<>();
+        for (int i = 0; i < community.length; i++) {
+            Integer next = map.size();
+            Integer id = map.putIfAbsent(community[i], next);
+            community[i] = id == null ? next : id;
         }
+        return map.size();
     }
 
-    private static void add(Map<String, Double> map, String key, double delta) {
-        map.put(key, map.getOrDefault(key, 0.0) + delta);
-    }
+    // ---------- Phase 2: one level of the graph, in compressed sparse rows ----------
 
-    private static double sumWeights(List<Edge> edges) {
-        double sum = 0.0;
-        for (Edge e : edges) {
-            sum += e.getWeight();
+    /**
+     * Weighted graph over nodes 0..n-1. Undirected graphs store every edge in both directions
+     * (a self-loop of weight w as two entries, i.e. 2w), matching {@link AdjacencyListGraph}.
+     */
+    private static final class Level {
+        final boolean directed;
+        final int n;
+        final int[] outStart, outTarget;
+        final double[] outWeight;
+        final int[] inStart, inSource;   // directed only
+        final double[] inWeight;         // directed only
+        final double[] kOut, kIn;        // undirected: kOut is the degree and kIn is 0
+        final double m;                  // total edge weight
+
+        private Level(boolean directed, int n, List<Map<Integer, Double>> out) {
+            this.directed = directed;
+            this.n = n;
+            this.kOut = new double[n];
+            this.kIn = new double[n];
+
+            outStart = new int[n + 1];
+            int entries = 0;
+            for (int i = 0; i < n; i++) {
+                outStart[i] = entries;
+                entries += out.get(i).size();
+            }
+            outStart[n] = entries;
+            outTarget = new int[entries];
+            outWeight = new double[entries];
+
+            double total = 0;
+            int[] inCount = new int[n];
+            for (int i = 0; i < n; i++) {
+                int e = outStart[i];
+                for (Map.Entry<Integer, Double> edge : out.get(i).entrySet()) {
+                    outTarget[e] = edge.getKey();
+                    outWeight[e] = edge.getValue();
+                    kOut[i] += edge.getValue();
+                    total += edge.getValue();
+                    inCount[edge.getKey()]++;
+                    e++;
+                }
+            }
+            m = directed ? total : total / 2.0;
+
+            if (directed) {
+                inStart = new int[n + 1];
+                for (int i = 0; i < n; i++) {
+                    inStart[i + 1] = inStart[i] + inCount[i];
+                }
+                inSource = new int[entries];
+                inWeight = new double[entries];
+                int[] fill = Arrays.copyOf(inStart, n);
+                for (int i = 0; i < n; i++) {
+                    for (int e = outStart[i]; e < outStart[i + 1]; e++) {
+                        int j = outTarget[e];
+                        inSource[fill[j]] = i;
+                        inWeight[fill[j]++] = outWeight[e];
+                        kIn[j] += outWeight[e];
+                    }
+                }
+            } else {
+                inStart = null;
+                inSource = null;
+                inWeight = null;
+            }
         }
-        return sum;
+
+        static Level from(AdjacencyListGraph graph, List<String> sortedIds) {
+            Map<String, Integer> index = new HashMap<>();
+            for (int i = 0; i < sortedIds.size(); i++) {
+                index.put(sortedIds.get(i), i);
+            }
+            List<Map<Integer, Double>> out = new ArrayList<>();
+            for (String id : sortedIds) {
+                Map<Integer, Double> row = new TreeMap<>();
+                for (Edge e : graph.getEdges(id)) {
+                    add(row, index.get(e.getTarget().getId()), e.getWeight());
+                }
+                out.add(row);
+            }
+            return new Level(graph.isDirected(), sortedIds.size(), out);
+        }
+
+        /** Collapses each community into one node, summing the weights between communities. */
+        Level aggregate(int[] community, int count) {
+            List<Map<Integer, Double>> out = new ArrayList<>();
+            for (int c = 0; c < count; c++) {
+                out.add(new TreeMap<>());
+            }
+            for (int i = 0; i < n; i++) {
+                Map<Integer, Double> row = out.get(community[i]);
+                for (int e = outStart[i]; e < outStart[i + 1]; e++) {
+                    add(row, community[outTarget[e]], outWeight[e]);
+                }
+            }
+            return new Level(directed, count, out);
+        }
+
+        private static void add(Map<Integer, Double> row, int key, double weight) {
+            row.put(key, row.getOrDefault(key, 0.0) + weight);
+        }
     }
 }
