@@ -68,6 +68,37 @@ class LouvainAlgorithmTest {
     }
 
     @Test
+    void sameGraphGivesSameCommunitiesWhateverTheEdgeOrder() {
+        // Unweighted graphs are full of exact ties between candidate communities.
+        for (boolean directed : new boolean[]{false, true}) {
+            for (long graphSeed = 1; graphSeed <= 10; graphSeed++) {
+                Random rand = new Random(graphSeed);
+                List<int[]> edges = new ArrayList<>();
+                for (int i = 0; i < 40; i++) {
+                    int a = rand.nextInt(20), b = rand.nextInt(20);
+                    if (a != b) edges.add(new int[]{a, b});
+                }
+
+                Map<String, String> first = null;
+                for (long shuffle = 0; shuffle < 6; shuffle++) {
+                    List<int[]> order = new ArrayList<>(edges);
+                    Collections.shuffle(order, new Random(shuffle));
+                    AdjacencyListGraph graph = new AdjacencyListGraph(directed);
+                    for (int i = 0; i < 20; i++) graph.addNode(new Node("N" + i));
+                    for (int[] e : order) {
+                        if (directed) graph.addEdge("N" + e[0], "N" + e[1], 1.0);
+                        else graph.addUndirectedEdge("N" + e[0], "N" + e[1], 1.0);
+                    }
+                    Map<String, String> result = new LouvainAlgorithm().execute(graph);
+                    if (first == null) first = result;
+                    else assertEquals(first, result,
+                            (directed ? "directed" : "undirected") + " graph " + graphSeed + ", edge order " + shuffle);
+                }
+            }
+        }
+    }
+
+    @Test
     void emptyAndEdgelessGraphsKeepEveryNodeAlone() {
         AdjacencyListGraph graph = new AdjacencyListGraph(true);
         graph.addNode(new Node("A"));

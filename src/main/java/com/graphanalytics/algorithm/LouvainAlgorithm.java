@@ -89,8 +89,7 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
                 add(totIn, currentComm, -in);
 
                 // Weight between the node and each neighbouring community, self-loops excluded.
-                // LinkedHashMap keeps edge order, so ties are broken the same way every run.
-                Map<String, Double> linkWeights = new LinkedHashMap<>();
+                Map<String, Double> linkWeights = new HashMap<>();
                 addLinks(linkWeights, graph.getEdges(nodeId), nodeId, communities, true);
                 if (directed) {
                     addLinks(linkWeights, graph.getIncomingEdges(nodeId), nodeId, communities, false);
@@ -99,21 +98,33 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
                 double stayScore = score(linkWeights.getOrDefault(currentComm, 0.0),
                         currentComm, out, in, totOut, totIn, m, directed);
 
-                String bestComm = currentComm;
-                double bestGain = threshold;
+                // Gain of each move relative to staying put.
+                Map<String, Double> gains = new HashMap<>();
+                double maxGain = 0.0;
                 for (Map.Entry<String, Double> entry : linkWeights.entrySet()) {
                     String candidate = entry.getKey();
                     if (candidate.equals(currentComm)) continue;
-
                     double gain = score(entry.getValue(), candidate, out, in, totOut, totIn, m, directed) - stayScore;
-                    if (gain > bestGain) {
-                        bestGain = gain;
-                        bestComm = candidate;
+                    gains.put(candidate, gain);
+                    maxGain = Math.max(maxGain, gain);
+                }
+
+                // Staying wins unless a move is clearly better. Among moves within the threshold
+                // of the best, take the smallest community id, so ties don't depend on edge order.
+                String bestComm = currentComm;
+                double bestGain = 0.0;
+                if (maxGain > threshold) {
+                    for (Map.Entry<String, Double> entry : gains.entrySet()) {
+                        if (entry.getValue() >= maxGain - threshold
+                                && (bestComm.equals(currentComm) || entry.getKey().compareTo(bestComm) < 0)) {
+                            bestComm = entry.getKey();
+                            bestGain = entry.getValue();
+                        }
                     }
                 }
 
-                // Being on its own scores 0; take it if staying put is worse than that.
-                if (-stayScore > bestGain) {
+                // Being on its own scores 0; take it if that is clearly better than the choice so far.
+                if (-stayScore > bestGain + threshold) {
                     bestComm = SINGLETON_PREFIX + (nextSingleton++);
                 }
 
