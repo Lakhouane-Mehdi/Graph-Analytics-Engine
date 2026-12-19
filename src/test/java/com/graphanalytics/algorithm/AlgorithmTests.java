@@ -390,4 +390,19 @@ class AlgorithmTests {
         assertTrue(graph.getEdges("A").isEmpty());
         assertFalse(graph.removeEdge("A", "B")); // Already removed
     }
+
+    @Test
+    void testWeightedBetweennessWithZeroWeightEdges() {
+        // A -0- B -1- C: the only path between A and C goes through B, whatever the weights.
+        AdjacencyListGraph graph = new AdjacencyListGraph(false);
+        for (String id : List.of("A", "B", "C")) graph.addNode(new Node(id));
+        graph.addUndirectedEdge("A", "B", 0.0);
+        graph.addUndirectedEdge("B", "C", 1.0);
+        graph.addUndirectedEdge("B", "B", 0.0); // a free self-loop changes nothing either
+
+        Map<String, Double> result = new BetweennessCentralityAlgorithm(true).execute(graph);
+        assertEquals(0.0, result.get("A"), 1e-9);
+        assertEquals(1.0, result.get("B"), 1e-9);
+        assertEquals(0.0, result.get("C"), 1e-9);
+    }
 }

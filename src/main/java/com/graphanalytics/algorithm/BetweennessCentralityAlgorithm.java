@@ -140,6 +140,9 @@ public class BetweennessCentralityAlgorithm implements GraphAlgorithm<Map<String
 
             for (int e = g.outStart[v]; e < g.outStart[v + 1]; e++) {
                 int w = g.outTarget[e];
+                // An expanded node's path count is final and already passed on. A zero-weight edge
+                // back to it (or a self-loop) ties its distance but must not add paths to it.
+                if (s.expanded[w]) continue;
                 double candidate = s.dist[v] + g.outWeight[e];
                 if (candidate < s.dist[w] - EPSILON) {
                     s.dist[w] = candidate;
