@@ -108,6 +108,17 @@ per community.
 cd frontend && npm install && npm run dev
 ```
 
+Then open [localhost:5173](http://localhost:5173); Vite forwards `/api` to the
+backend. Or run both in one container at [localhost:8080](http://localhost:8080):
+
+```bash
+docker compose up --build
+```
+
+Saved graphs go to a `graph-data` volume, so they survive rebuilding the
+container. CI builds this image, saves a graph, recreates the container and
+loads it back.
+
 ## API
 
 Every endpoint lives under `/api/graphs`. With the backend running, the full
@@ -165,7 +176,7 @@ curl -X POST localhost:8080/api/graphs/$ID/algorithms/centrality/closeness
 
 | Action | Request |
 |---|---|
-| Page through nodes or edges | `GET /{id}/nodes?page=0&size=100`, `GET /{id}/edges?...` (size up to 1000) |
+| Page through nodes or edges | `GET /{id}/nodes?page=0&size=100`, `GET /{id}/edges?...` (size up to 1000; an undirected edge is listed once) |
 | Save to / load from a file | `POST /{id}/save?filename=g.json`, `POST /load?filename=g.json` |
 | Generate a random graph | `POST /seed/random?nodes=100&edges=300` |
 | Delete a graph | `DELETE /{id}` → `204`, or `404` if it doesn't exist |

@@ -41,3 +41,36 @@ jobs:
       run: npm test
     - name: Build
       run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Build and start the stack
+      run: docker compose up --build --detach --wait --wait-timeout 180
+    - name: Smoke test
+      run: |
+        set -euo pipefail
+        # The page is served and calls the API on its own origin, not a baked-in host
+        page=$(curl -fsS localhost:8080/)
+        grep -q '<div id="app">' <<<"$page"
+        bundle=$(grep -o 'assets/[^"]*\.js' <<<"$page" | head -1)
+        curl -fsS "localhost:8080/$bundle" -o bundle.js
+        if grep -q 'localhost:8080' bundle.js; then
+          echo "frontend bundle hardcodes localhost:8080"; exit 1
+        fi
+        # A saved graph survives recreating the container (named volume)
+        id=$(curl -fsS -X POST 'localhost:8080/api/graphs/seed/random?nodes=20&edges=40' | jq -r .id)
+        curl -fsS -X POST "localhost:8080/api/graphs/$id/save?filename=ci-smoke.json"
+        docker compose down
+        docker compose up --detach --wait --wait-timeout 120
+        loaded=$(curl -fsS -X POST 'localhost:8080/api/graphs/load?filename=ci-smoke.json' | jq -r .id)
+        test "$(curl -fsS "localhost:8080/api/graphs/$loaded/nodes?size=1000" | jq length)" = 20
+        curl -fsS -X POST "localhost:8080/api/graphs/$loaded/algorithms/community/louvain" | jq -e '.result | length == 20'
+    - name: Logs on failure
+      if: failure()
+      run: docker compose logs
+    - name: Stop
+      if: always()
+      run: docker compose down --volumes

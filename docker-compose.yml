@@ -7,9 +7,16 @@ services:
       - "8080:8080"
     environment:
       - SPRING_PROFILES_ACTIVE=prod
+    volumes:
+      # Saved graphs (POST /{id}/save) live in /app/graph-data; keep them across rebuilds
+      - graph-data:/app/graph-data
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/actuator/health"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 30s
+      start_period: 60s
+      start_interval: 2s
+
+volumes:
+  graph-data:
