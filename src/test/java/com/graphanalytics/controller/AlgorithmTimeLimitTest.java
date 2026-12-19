@@ -14,7 +14,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = "app.algorithms.time-limit=1ms")
 @AutoConfigureMockMvc
-@SuppressWarnings("null")
 class AlgorithmTimeLimitTest {
 
     @Autowired

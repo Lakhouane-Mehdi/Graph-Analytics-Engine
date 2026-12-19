@@ -13,7 +13,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = "app.cors.allowed-origins=http://a.example, http://b.example ,")
 @AutoConfigureMockMvc
-@SuppressWarnings("null")
 class CorsConfigTest {
 
     @Autowired

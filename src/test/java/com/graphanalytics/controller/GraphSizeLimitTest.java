@@ -22,7 +22,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** One graph can't grow without bound, however many requests it takes. */
 @SpringBootTest(properties = {"app.graphs.max-nodes=4", "app.graphs.max-edges=3"})
 @AutoConfigureMockMvc
-@SuppressWarnings("null")
 class GraphSizeLimitTest {
 
     @Autowired

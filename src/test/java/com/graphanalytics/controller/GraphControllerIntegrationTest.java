@@ -30,7 +30,6 @@ class GraphControllerIntegrationTest {
         private ObjectMapper objectMapper;
 
         @Test
-        @SuppressWarnings("null")
         void testCreateGraphAndRunDijkstra() throws Exception {
                 // 1. Create Graph
                 String responseContent = mockMvc.perform(post("/api/graphs?directed=false"))
@@ -88,7 +87,6 @@ class GraphControllerIntegrationTest {
         }
 
         @Test
-        @SuppressWarnings("null")
         void testClosenessAndLouvainRejectNegativeWeights() throws Exception {
                 String graphId = createGraph();
                 mockMvc.perform(post("/api/graphs/{id}/edges", graphId)
@@ -126,7 +124,6 @@ class GraphControllerIntegrationTest {
         }
 
         @Test
-        @SuppressWarnings("null")
         void testUpsertNodesCreatesIsolatedNodesWithCoordinates() throws Exception {
                 String graphId = createGraph();
 
@@ -144,7 +141,6 @@ class GraphControllerIntegrationTest {
         }
 
         @Test
-        @SuppressWarnings("null")
         void testUpsertNodesRejectsMissingId() throws Exception {
                 String graphId = createGraph();
 
@@ -155,7 +151,6 @@ class GraphControllerIntegrationTest {
         }
 
         @Test
-        @SuppressWarnings("null")
         void testAStarUsesCoordinatesAndStaysOptimal() throws Exception {
                 String graphId = createGraph();
 
