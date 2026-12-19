@@ -1,9 +1,13 @@
 # Graph Algorithms
 
 Nine graph algorithms written from scratch in Java, with a web frontend that
-draws the graph and animates each one as it runs.
+draws the graph and highlights each result on it.
 
-![UI](ui_preview.png)
+![Shortest path from N21 to N25, with edge weights and running totals](docs/screenshots/shortest-path.png)
+
+| Communities | PageRank | Closeness centrality |
+|---|---|---|
+| ![Louvain communities, one colour each](docs/screenshots/communities.png) | ![PageRank scores as node size](docs/screenshots/pagerank.png) | ![Closeness centrality scores as node size](docs/screenshots/centrality.png) |
 
 ## Algorithms
 
@@ -37,9 +41,11 @@ Nodes and edges can be added or removed at runtime.
 
 ## Frontend
 
-Vue 3 and Vite. Three columns — controls, an HTML5 canvas for the graph, and a
-results panel. You pick an algorithm, it runs on the server, and the canvas
-animates the traversal order or highlights the result set.
+Vue 3 and Vite. A top bar with the algorithm tabs and Run button, a parameters
+panel, an HTML5 canvas for the graph, and a results panel. You pick an
+algorithm, it runs on the server, and the canvas highlights the result: the
+path with its edge weights, the visit order, scores as node size, or one colour
+per community.
 
 ## Running it
 
