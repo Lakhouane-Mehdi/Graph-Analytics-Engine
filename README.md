@@ -3,6 +3,8 @@
 Nine graph algorithms written from scratch in Java, with a web frontend that
 draws the graph and highlights each result on it.
 
+Made and developed by **Mehdi Lakhouane**.
+
 ![Shortest path from N1 to N4, with edge weights and running totals](docs/screenshots/shortest-path.png)
 
 | Communities | PageRank | Closeness centrality |
@@ -194,6 +196,10 @@ closeness and betweenness already use every core; further requests wait up to
 Shortest paths and traversals are single passes and have neither limit.
 Bad input returns `400` with a plain-text message,
 for example `Graph not found: nope`.
+
+## Author
+
+Made and developed by **Mehdi Lakhouane**.
 
 ## License
 
