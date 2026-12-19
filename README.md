@@ -3,11 +3,11 @@
 Nine graph algorithms written from scratch in Java, with a web frontend that
 draws the graph and highlights each result on it.
 
-![Shortest path from N21 to N25, with edge weights and running totals](docs/screenshots/shortest-path.png)
+![Shortest path from N1 to N4, with edge weights and running totals](docs/screenshots/shortest-path.png)
 
 | Communities | PageRank | Closeness centrality |
 |---|---|---|
-| ![Louvain communities, one colour each](docs/screenshots/communities.png) | ![PageRank scores as node size](docs/screenshots/pagerank.png) | ![Closeness centrality scores as node size](docs/screenshots/centrality.png) |
+| ![Multi-level Louvain communities, one colour each](docs/screenshots/communities.png) | ![PageRank scores as node size](docs/screenshots/pagerank.png) | ![Closeness centrality scores as node size](docs/screenshots/centrality.png) |
 
 ## Algorithms
 
