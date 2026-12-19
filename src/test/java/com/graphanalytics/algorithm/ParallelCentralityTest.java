@@ -30,11 +30,8 @@ class ParallelCentralityTest {
 
     /** Runs the task with every parallel stream inside it confined to one thread. */
     private static <T> T onOneThread(Supplier<T> task) throws Exception {
-        ForkJoinPool pool = new ForkJoinPool(1);
-        try {
+        try (ForkJoinPool pool = new ForkJoinPool(1)) {
             return pool.submit(task::get).get();
-        } finally {
-            pool.shutdown();
         }
     }
 
