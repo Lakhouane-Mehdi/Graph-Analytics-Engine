@@ -1,7 +1,7 @@
 package com.graphanalytics.algorithm;
 
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.domain.Edge;
+import com.graphanalytics.domain.GraphSnapshot;
 import com.graphanalytics.domain.Node;
 
 /**
@@ -32,20 +32,24 @@ public class EuclideanHeuristic implements AStarHeuristic {
      * consistent. If any node lacks coordinates the scale is 0 and A* behaves like Dijkstra.
      */
     public static EuclideanHeuristic admissibleFor(AdjacencyListGraph graph) {
-        double scale = Double.POSITIVE_INFINITY;
-        for (Node node : graph.getNodes()) {
-            double[] from = coordinates(node);
-            if (from == null) {
+        GraphSnapshot g = graph.snapshot();
+        double[] x = new double[g.n];
+        double[] y = new double[g.n];
+        for (int v = 0; v < g.n; v++) {
+            double[] c = coordinates(g.nodes[v]);
+            if (c == null) {
                 return new EuclideanHeuristic(0.0);
             }
-            for (Edge edge : graph.getEdges(node.getId())) {
-                double[] to = coordinates(edge.getTarget());
-                if (to == null) {
-                    return new EuclideanHeuristic(0.0);
-                }
-                double length = Math.hypot(from[0] - to[0], from[1] - to[1]);
+            x[v] = c[0];
+            y[v] = c[1];
+        }
+        double scale = Double.POSITIVE_INFINITY;
+        for (int v = 0; v < g.n; v++) {
+            for (int e = g.outStart[v]; e < g.outStart[v + 1]; e++) {
+                int w = g.outTarget[e];
+                double length = Math.hypot(x[v] - x[w], y[v] - y[w]);
                 if (length > 0) {
-                    scale = Math.min(scale, edge.getWeight() / length);
+                    scale = Math.min(scale, g.outWeight[e] / length);
                 }
             }
         }

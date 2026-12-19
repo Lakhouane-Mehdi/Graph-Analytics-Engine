@@ -1,8 +1,7 @@
 package com.graphanalytics.algorithm;
 
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.domain.Edge;
-import com.graphanalytics.domain.Node;
+import com.graphanalytics.domain.GraphSnapshot;
 
 import java.util.*;
 
@@ -59,13 +58,11 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
 
     @Override
     public Map<String, String> execute(AdjacencyListGraph graph) {
-        List<String> ids = new ArrayList<>();
-        for (Node node : graph.getNodes()) {
-            ids.add(node.getId());
-        }
+        GraphSnapshot snapshot = graph.snapshot();
+        List<String> ids = new ArrayList<>(Arrays.asList(snapshot.ids));
         Collections.sort(ids);
 
-        Level base = Level.from(graph, ids);
+        Level base = Level.from(snapshot, ids);
         // membership[i]: the community of original node i, numbered 0..count-1
         int[] membership = singletons(base.n);
 
@@ -349,20 +346,23 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
             }
         }
 
-        static Level from(AdjacencyListGraph graph, List<String> sortedIds) {
-            Map<String, Integer> index = new HashMap<>();
+        /** Builds level 0 from a snapshot, with nodes renumbered in sorted-id order. */
+        static Level from(GraphSnapshot g, List<String> sortedIds) {
+            int[] rank = new int[g.n]; // snapshot index -> position in sortedIds
             for (int i = 0; i < sortedIds.size(); i++) {
-                index.put(sortedIds.get(i), i);
+                rank[g.indexOf(sortedIds.get(i))] = i;
             }
             List<Map<Integer, Double>> out = new ArrayList<>();
-            for (String id : sortedIds) {
-                Map<Integer, Double> row = new TreeMap<>();
-                for (Edge e : graph.getEdges(id)) {
-                    add(row, index.get(e.getTarget().getId()), e.getWeight());
-                }
-                out.add(row);
+            for (int i = 0; i < g.n; i++) {
+                out.add(new TreeMap<>());
             }
-            return new Level(graph.isDirected(), sortedIds.size(), out);
+            for (int v = 0; v < g.n; v++) {
+                Map<Integer, Double> row = out.get(rank[v]);
+                for (int e = g.outStart[v]; e < g.outStart[v + 1]; e++) {
+                    add(row, rank[g.outTarget[e]], g.outWeight[e]);
+                }
+            }
+            return new Level(g.directed, g.n, out);
         }
 
         /** Collapses each community into one node, summing the weights between communities. */

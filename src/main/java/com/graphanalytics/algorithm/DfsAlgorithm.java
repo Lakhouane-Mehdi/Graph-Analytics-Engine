@@ -1,9 +1,10 @@
 package com.graphanalytics.algorithm;
 
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.domain.Edge;
+import com.graphanalytics.domain.GraphSnapshot;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Depth-first traversal using an explicit stack, so long chains of nodes
@@ -20,28 +21,30 @@ public class DfsAlgorithm implements GraphAlgorithm<List<String>> {
 
     @Override
     public List<String> execute(AdjacencyListGraph graph) {
+        GraphSnapshot g = graph.snapshot();
+        int source = g.indexOf(sourceId);
         List<String> order = new ArrayList<>();
-        if (graph.getNode(sourceId).isEmpty()) {
+        if (source < 0) {
             return order;
         }
 
-        Set<String> visited = new HashSet<>();
-        Deque<String> stack = new ArrayDeque<>();
-        stack.push(sourceId);
+        boolean[] visited = new boolean[g.n];
+        // Each node is pushed at most once per incoming edge, plus the source.
+        int[] stack = new int[g.entryCount() + 1];
+        int top = 0;
+        stack[top++] = source;
 
-        while (!stack.isEmpty()) {
-            String current = stack.pop();
-            if (!visited.add(current)) {
-                continue;
-            }
-            order.add(current);
+        while (top > 0) {
+            int v = stack[--top];
+            if (visited[v]) continue;
+            visited[v] = true;
+            order.add(g.ids[v]);
 
-            List<Edge> edges = new ArrayList<>(graph.getEdges(current));
             // Push in reverse so the first neighbour is explored first.
-            for (int i = edges.size() - 1; i >= 0; i--) {
-                String next = edges.get(i).getTarget().getId();
-                if (!visited.contains(next)) {
-                    stack.push(next);
+            for (int e = g.outStart[v + 1] - 1; e >= g.outStart[v]; e--) {
+                int w = g.outTarget[e];
+                if (!visited[w]) {
+                    stack[top++] = w;
                 }
             }
         }

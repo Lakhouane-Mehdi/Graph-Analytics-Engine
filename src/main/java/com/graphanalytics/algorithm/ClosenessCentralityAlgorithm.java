@@ -1,9 +1,11 @@
 package com.graphanalytics.algorithm;
 
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.domain.Edge;
+import com.graphanalytics.domain.GraphSnapshot;
 
-import java.util.*;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Closeness centrality with the Wasserman–Faust correction, so graphs that are
@@ -18,24 +20,26 @@ public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, 
 
     @Override
     public Map<String, Double> execute(AdjacencyListGraph graph) {
+        GraphSnapshot g = graph.snapshot();
         Map<String, Double> centralityScores = new HashMap<>();
-        long n = graph.getNodeCount();
+        int n = g.n;
 
         if (n <= 1) {
-            graph.getNodes().forEach(node -> centralityScores.put(node.getId(), 0.0));
+            for (String id : g.ids) {
+                centralityScores.put(id, 0.0);
+            }
             return centralityScores;
         }
 
-        for (var sourceNode : graph.getNodes()) {
-            String sourceId = sourceNode.getId();
-            Reach reach = shortestPathsFrom(graph, sourceId);
-            centralityScores.put(sourceId, score(reach, n));
+        double[] dist = new double[n];
+        boolean[] settled = new boolean[n];
+        for (int source = 0; source < n; source++) {
+            centralityScores.put(g.ids[source], score(shortestPathsFrom(g, source, dist, settled), n));
         }
-
         return centralityScores;
     }
 
-    private static double score(Reach reach, long n) {
+    private static double score(Reach reach, int n) {
         if (reach.count == 0) {
             return 0.0;
         }
@@ -51,52 +55,34 @@ public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, 
     private record Reach(int count, double distanceSum) {
     }
 
-    private Reach shortestPathsFrom(AdjacencyListGraph graph, String sourceId) {
-        Map<String, Double> distances = new HashMap<>();
-        PriorityQueue<NodeDistance> pq = new PriorityQueue<>(Comparator.comparingDouble(nd -> nd.distance));
+    /** Dijkstra from source over outgoing edges; dist and settled are scratch arrays. */
+    private static Reach shortestPathsFrom(GraphSnapshot g, int source, double[] dist, boolean[] settled) {
+        Arrays.fill(dist, Double.POSITIVE_INFINITY);
+        Arrays.fill(settled, false);
+        MinHeap heap = new MinHeap(16);
+        dist[source] = 0.0;
+        heap.push(0.0, source);
 
-        distances.put(sourceId, 0.0);
-        pq.add(new NodeDistance(sourceId, 0.0));
-
-        Set<String> visited = new HashSet<>();
         int count = 0;
         double sum = 0;
-
-        while (!pq.isEmpty()) {
-            NodeDistance current = pq.poll();
-            String currentId = current.nodeId;
-
-            if (!visited.add(currentId)) {
-                continue;
-            }
-            if (!currentId.equals(sourceId)) {
+        while (!heap.isEmpty()) {
+            int v = heap.pop();
+            if (settled[v]) continue;
+            settled[v] = true;
+            if (v != source) {
                 count++;
-                sum += current.distance;
+                sum += dist[v];
             }
-
-            for (Edge edge : graph.getEdges(currentId)) {
-                String neighborId = edge.getTarget().getId();
-                if (visited.contains(neighborId)) {
-                    continue;
-                }
-
-                double newDist = current.distance + edge.getWeight();
-                if (newDist < distances.getOrDefault(neighborId, Double.POSITIVE_INFINITY)) {
-                    distances.put(neighborId, newDist);
-                    pq.add(new NodeDistance(neighborId, newDist));
+            for (int e = g.outStart[v]; e < g.outStart[v + 1]; e++) {
+                int w = g.outTarget[e];
+                if (settled[w]) continue;
+                double candidate = dist[v] + g.outWeight[e];
+                if (candidate < dist[w]) {
+                    dist[w] = candidate;
+                    heap.push(candidate, w);
                 }
             }
         }
         return new Reach(count, sum);
-    }
-
-    private static class NodeDistance {
-        String nodeId;
-        double distance;
-
-        public NodeDistance(String nodeId, double distance) {
-            this.nodeId = nodeId;
-            this.distance = distance;
-        }
     }
 }

@@ -1,10 +1,11 @@
 package com.graphanalytics.algorithm;
 
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.domain.Edge;
+import com.graphanalytics.domain.GraphSnapshot;
 
-import java.util.*;
+import java.util.Arrays;
 
+/** Dijkstra's shortest path with a binary heap; stops as soon as the target is settled. */
 public class DijkstraAlgorithm implements GraphAlgorithm<PathResult> {
 
     private final String sourceId;
@@ -17,69 +18,44 @@ public class DijkstraAlgorithm implements GraphAlgorithm<PathResult> {
 
     @Override
     public PathResult execute(AdjacencyListGraph graph) {
-        if (graph.getNode(sourceId).isEmpty() || graph.getNode(targetId).isEmpty()) {
-            return new PathResult(Collections.emptyList(), Double.POSITIVE_INFINITY);
+        GraphSnapshot g = graph.snapshot();
+        int source = g.indexOf(sourceId);
+        int target = g.indexOf(targetId);
+        if (source < 0 || target < 0) {
+            return PathSupport.unreachable();
         }
 
-        Map<String, Double> distances = new HashMap<>();
-        Map<String, String> previous = new HashMap<>();
-        PriorityQueue<NodeDistance> pq = new PriorityQueue<>(Comparator.comparingDouble(nd -> nd.distance));
+        double[] dist = new double[g.n];
+        Arrays.fill(dist, Double.POSITIVE_INFINITY);
+        int[] previous = new int[g.n];
+        Arrays.fill(previous, -1);
+        boolean[] settled = new boolean[g.n];
 
-        graph.getNodes().forEach(node -> distances.put(node.getId(), Double.POSITIVE_INFINITY));
-        distances.put(sourceId, 0.0);
-        pq.add(new NodeDistance(sourceId, 0.0));
+        MinHeap heap = new MinHeap(g.n);
+        dist[source] = 0.0;
+        heap.push(0.0, source);
 
-        Set<String> visited = new HashSet<>();
+        while (!heap.isEmpty()) {
+            int v = heap.pop();
+            if (settled[v]) continue;
+            if (v == target) break;
+            settled[v] = true;
 
-        while (!pq.isEmpty()) {
-            NodeDistance current = pq.poll();
-            String currentId = current.nodeId;
-
-            if (currentId.equals(targetId)) {
-                break; // Found the shortest path to target
-            }
-
-            if (!visited.add(currentId)) {
-                continue; // Already processed
-            }
-
-            for (Edge edge : graph.getEdges(currentId)) {
-                String neighborId = edge.getTarget().getId();
-                if (visited.contains(neighborId)) {
-                    continue;
-                }
-
-                double newDist = distances.get(currentId) + edge.getWeight();
-                if (newDist < distances.get(neighborId)) {
-                    distances.put(neighborId, newDist);
-                    previous.put(neighborId, currentId);
-                    pq.add(new NodeDistance(neighborId, newDist));
+            for (int e = g.outStart[v]; e < g.outStart[v + 1]; e++) {
+                int w = g.outTarget[e];
+                if (settled[w]) continue;
+                double candidate = dist[v] + g.outWeight[e];
+                if (candidate < dist[w]) {
+                    dist[w] = candidate;
+                    previous[w] = v;
+                    heap.push(candidate, w);
                 }
             }
         }
 
-        if (distances.get(targetId) == Double.POSITIVE_INFINITY) {
-            return new PathResult(Collections.emptyList(), Double.POSITIVE_INFINITY);
+        if (dist[target] == Double.POSITIVE_INFINITY) {
+            return PathSupport.unreachable();
         }
-
-        List<String> path = new ArrayList<>();
-        String curr = targetId;
-        while (curr != null) {
-            path.add(curr);
-            curr = previous.get(curr);
-        }
-        Collections.reverse(path);
-
-        return new PathResult(path, distances.get(targetId));
-    }
-
-    private static class NodeDistance {
-        String nodeId;
-        double distance;
-
-        public NodeDistance(String nodeId, double distance) {
-            this.nodeId = nodeId;
-            this.distance = distance;
-        }
+        return PathSupport.path(g, previous, target, dist[target]);
     }
 }

@@ -1,13 +1,15 @@
 package com.graphanalytics.algorithm;
 
 import com.graphanalytics.domain.AdjacencyListGraph;
-import com.graphanalytics.domain.Edge;
-import com.graphanalytics.domain.Node;
+import com.graphanalytics.domain.GraphSnapshot;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
+/**
+ * Iterative PageRank. Rank from nodes with no outgoing edges is spread evenly over all nodes.
+ * Stops after maxIterations or once the total change in one iteration drops below tolerance.
+ */
 public class PageRankAlgorithm implements GraphAlgorithm<Map<String, Double>> {
 
     private final double dampingFactor;
@@ -26,59 +28,48 @@ public class PageRankAlgorithm implements GraphAlgorithm<Map<String, Double>> {
 
     @Override
     public Map<String, Double> execute(AdjacencyListGraph graph) {
-        long numNodes = graph.getNodeCount();
-        if (numNodes == 0) {
-            return new HashMap<>();
+        GraphSnapshot g = graph.snapshot();
+        int n = g.n;
+        Map<String, Double> result = new HashMap<>();
+        if (n == 0) {
+            return result;
         }
 
-        Map<String, Double> currentRanks = new HashMap<>();
-        Map<String, Double> nextRanks = new HashMap<>();
-
-        double initialRank = 1.0 / numNodes;
-        for (Node node : graph.getNodes()) {
-            currentRanks.put(node.getId(), initialRank);
-        }
+        double[] rank = new double[n];
+        double[] next = new double[n];
+        java.util.Arrays.fill(rank, 1.0 / n);
 
         for (int iteration = 0; iteration < maxIterations; iteration++) {
-            double diff = 0.0;
             double danglingSum = 0.0;
-
-            // Calculate sum of ranks from dangling nodes (nodes with no out-edges)
-            for (Node node : graph.getNodes()) {
-                if (graph.getEdges(node.getId()).isEmpty()) {
-                    danglingSum += currentRanks.get(node.getId());
+            for (int v = 0; v < n; v++) {
+                if (g.outDegree(v) == 0) {
+                    danglingSum += rank[v];
                 }
             }
 
-            for (Node node : graph.getNodes()) {
+            double diff = 0.0;
+            for (int v = 0; v < n; v++) {
                 double rankSum = 0.0;
-                List<Edge> incomingEdges = graph.getIncomingEdges(node.getId());
-
-                for (Edge inEdge : incomingEdges) {
-                    String sourceId = inEdge.getSource().getId();
-                    int outDegree = graph.getEdges(sourceId).size();
-                    if (outDegree > 0) {
-                        rankSum += currentRanks.get(sourceId) / outDegree;
-                    }
+                for (int e = g.inStart[v]; e < g.inStart[v + 1]; e++) {
+                    int u = g.inSource[e];
+                    rankSum += rank[u] / g.outDegree(u); // u has an edge, so its degree is > 0
                 }
-
-                double newRank = ((1.0 - dampingFactor) / numNodes)
-                        + (dampingFactor * (rankSum + (danglingSum / numNodes)));
-
-                nextRanks.put(node.getId(), newRank);
-                diff += Math.abs(newRank - currentRanks.get(node.getId()));
+                next[v] = (1.0 - dampingFactor) / n + dampingFactor * (rankSum + danglingSum / n);
+                diff += Math.abs(next[v] - rank[v]);
             }
 
-            // Swap maps
-            Map<String, Double> temp = currentRanks;
-            currentRanks = nextRanks;
-            nextRanks = temp;
+            double[] swap = rank;
+            rank = next;
+            next = swap;
 
             if (diff < tolerance) {
                 break;
             }
         }
 
-        return currentRanks;
+        for (int v = 0; v < n; v++) {
+            result.put(g.ids[v], rank[v]);
+        }
+        return result;
     }
 }

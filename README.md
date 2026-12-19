@@ -32,13 +32,54 @@ interface and nothing else.
 
 ## Graph representation
 
-Adjacency list with both outgoing and incoming edge indexes. Incoming matters
-for PageRank and for reverse traversal — without it those turn into a full scan.
+Adjacency lists in primitive arrays. Each node gets a dense index, and its edges
+live in a growable `int[]` of neighbours next to a `double[]` of weights: 12
+bytes per stored edge and no object per edge. Directed graphs keep the same for
+incoming edges, which PageRank needs; undirected graphs store each edge both
+ways, so their outgoing lists already serve as incoming ones.
 
-Backed by `ConcurrentHashMap` with a `ReentrantReadWriteLock`, so the algorithm
-thread and the API thread can share one graph without stepping on each other.
+Algorithms don't read the live graph. Each run takes a snapshot in compressed
+sparse rows (one copy under a read lock), then works on node indexes and
+plain arrays, so it sees one consistent graph while the API keeps changing it.
 
 Nodes and edges can be added or removed at runtime.
+
+## Performance
+
+[JMH](https://github.com/openjdk/jmh) benchmarks on seeded random graphs with
+about 5 edges per node, before and after moving from one `Edge` object per edge
+to the array storage above. Average time per run in milliseconds; the error is
+JMH's 99.9% interval.
+
+| Algorithm | 1,000 nodes, before | after | 10,000 nodes, before | after |
+|---|---:|---:|---:|---:|
+| Dijkstra | 0.63 ± 0.16 | **0.27** ± 0.08 | 9.7 ± 5.5 | **3.5** ± 1.1 |
+| A\* | 0.69 ± 0.16 | **0.36** ± 0.08 | 11.4 ± 2.8 | **9.5** ± 9.3 |
+| BFS | 0.21 ± 0.03 | **0.08** ± 0.03 | 6.8 ± 2.4 | **1.4** ± 0.2 |
+| DFS | 0.35 ± 0.07 | **0.14** ± 0.06 | 8.7 ± 3.1 | **2.2** ± 0.2 |
+| PageRank | 32.2 ± 4.7 | **0.51** ± 0.18 | 872 ± 807 | **8.3** ± 0.7 |
+| Louvain | 7.0 ± 2.6 | 7.5 ± 0.4 | 98 ± 19 | 108 ± 9 |
+| Closeness | 602 ± 85 | **254** ± 19 | | |
+| Betweenness (weighted) | 941 ± 161 | **316** ± 27 | | |
+| Build the graph | 0.92 ± 0.06 | 0.69 ± 0.03 | 13.8 ± 3.2 | 13.1 ± 3.3 |
+
+Closeness and betweenness run a search from every node, so they only run on
+the smaller graph. Louvain already worked on its own arrays, so it doesn't
+change.
+
+Memory, from a live-object heap histogram, for 100,000 nodes with coordinates
+and 500,000 undirected edges: **97.9 MB before, 57.6 MB after**. The edges
+themselves went from 50 MB to 18 MB; most of what remains is each node's
+property map.
+
+Measured on an Intel Core i5-11400H laptop (6 cores, 16 GB), Temurin JDK 21,
+one fork, 3 warm-up and 5 measured iterations. To run them yourself:
+
+```bash
+./mvnw -P bench test-compile exec:exec                        # all benchmarks
+./mvnw -P bench test-compile exec:exec -Djmh.args="dijkstra"  # just one
+java -cp "target/classes:target/test-classes" com.graphanalytics.benchmark.GraphFootprint
+```
 
 ## Frontend
 
