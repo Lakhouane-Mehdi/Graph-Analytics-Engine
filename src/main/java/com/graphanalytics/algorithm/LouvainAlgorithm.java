@@ -8,11 +8,15 @@ import java.util.*;
 
 /**
  * Local-moving phase of the Louvain algorithm (no aggregation into super-nodes).
- * Returns a mapping of node id to community id; a community id is the id of one of its nodes.
+ * Returns a mapping of node id to community id; each community is named after its smallest node id.
  *
  * <p>Undirected graphs use Newman's modularity; directed graphs use the Leicht–Newman
  * directed modularity, which looks at outgoing and incoming weights separately.
- * Nodes are visited in id order, so the same graph always gives the same communities.
+ * Self-loops count toward a node's degree but not as a link to its community.
+ *
+ * <p>Results are deterministic: nodes are visited in id order, near-equal gains go to the
+ * smallest community id, and moves smaller than a tiny threshold are ignored, so the same
+ * graph gives the same communities whatever order its nodes and edges were added in.
  */
 public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
 
