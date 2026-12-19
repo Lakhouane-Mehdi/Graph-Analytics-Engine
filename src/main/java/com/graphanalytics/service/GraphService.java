@@ -118,8 +118,22 @@ public class GraphService {
         return id;
     }
 
-    public void addEdges(String graphId, Iterable<EdgeDto> edges) {
+    /** Checks a whole batch of edges, so a bad one is rejected before any is added. */
+    public static void validateEdges(List<EdgeDto> edges) {
+        for (EdgeDto edge : edges) {
+            if (edge == null || edge.getSource() == null || edge.getSource().isBlank()
+                    || edge.getTarget() == null || edge.getTarget().isBlank()) {
+                throw new IllegalArgumentException("Every edge needs a non-empty source and target.");
+            }
+            if (!Double.isFinite(edge.getWeight())) {
+                throw new IllegalArgumentException("Edge weights must be finite numbers.");
+            }
+        }
+    }
+
+    public void addEdges(String graphId, List<EdgeDto> edges) {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
+        validateEdges(edges);
 
         for (EdgeDto edge : edges) {
             // Ensure nodes exist before adding edges
@@ -155,9 +169,7 @@ public class GraphService {
             graph.addNode(new Node(dto.getId())); // no-op if it already exists
             Node node = graph.getNode(dto.getId())
                     .orElseThrow(() -> new IllegalStateException("Node vanished: " + dto.getId()));
-            if (dto.getProperties() != null) {
-                node.getProperties().putAll(dto.getProperties());
-            }
+            node.mergeProperties(dto.getProperties());
         }
     }
 
@@ -168,6 +180,10 @@ public class GraphService {
         }
         entry.lastAccess = clock.getAsLong();
         return entry.graph;
+    }
+
+    public boolean isDirected(String id) {
+        return getGraphOrThrow(id).isDirected();
     }
 
     private AdjacencyListGraph getGraphOrThrow(String id) {

@@ -36,7 +36,7 @@ public class GraphController {
     @PostMapping
     public ResponseEntity<GraphCreatedResponse> createGraph(@RequestParam(defaultValue = "false") boolean directed) {
         String id = graphService.createGraph(directed);
-        return ResponseEntity.ok(new GraphCreatedResponse(id));
+        return ResponseEntity.ok(new GraphCreatedResponse(id, directed));
     }
 
     @Operation(summary = "Delete a graph and free its memory")
@@ -65,7 +65,7 @@ public class GraphController {
             throw new IllegalArgumentException("Edge count must be between 0 and 100000.");
         }
         String id = graphService.seedRandomGraph(directed, nodes, edges);
-        return ResponseEntity.ok(new GraphCreatedResponse(id));
+        return ResponseEntity.ok(new GraphCreatedResponse(id, directed));
     }
 
     @Operation(summary = "Add edges to an existing graph")
@@ -73,6 +73,9 @@ public class GraphController {
     @Tag(name = "Graph Management")
     @PostMapping("/{id}/edges")
     public ResponseEntity<Void> addEdges(@PathVariable String id, @RequestBody List<GraphService.EdgeDto> edges) {
+        if (edges.size() > 100000) {
+            throw new IllegalArgumentException("At most 100000 edges per request.");
+        }
         graphService.addEdges(id, edges);
         return ResponseEntity.ok().build();
     }
@@ -228,7 +231,7 @@ public class GraphController {
     public ResponseEntity<GraphCreatedResponse> loadGraph(@RequestParam String filename) {
         try {
             String newId = graphStorageService.loadGraphFromFile(filename);
-            return ResponseEntity.ok(new GraphCreatedResponse(newId));
+            return ResponseEntity.ok(new GraphCreatedResponse(newId, graphService.isDirected(newId)));
         } catch (IOException e) {
             return ResponseEntity.internalServerError().build();
         }
@@ -237,5 +240,6 @@ public class GraphController {
     @Data
     public static class GraphCreatedResponse {
         private final String id;
+        private final boolean directed;
     }
 }

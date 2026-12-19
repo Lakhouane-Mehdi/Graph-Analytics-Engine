@@ -83,6 +83,17 @@ describe('GraphCanvas', () => {
         wrapper.unmount();
     });
 
+    it('takes the direction of a loaded graph from the backend', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+        expect(wrapper.emitted('graph-updated').at(-1)[1].directed).toBe(false);
+
+        await wrapper.vm.loadGraphId('g2', true);
+        await flushPromises();
+        expect(wrapper.emitted('graph-updated').at(-1)[1].directed).toBe(true);
+        wrapper.unmount();
+    });
+
     it('creates a node on the backend when the canvas is clicked', async () => {
         const wrapper = mount(GraphCanvas);
         await flushPromises();

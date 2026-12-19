@@ -765,8 +765,9 @@ const seedRandomGraph = async () => {
     }
 };
 
-const loadGraphId = async (id) => {
+const loadGraphId = async (id, directed = false) => {
     switchGraph(id);
+    isDirected.value = directed;
     emit('loading', true);
     try {
         await fetchGraphData();

@@ -245,7 +245,7 @@ const handleLoad = async () => {
     try {
         const filename = encodeURIComponent(title + '.json');
         const res = await axios.post(`${apiBase}/load?filename=${filename}`);
-        graphCanvasRef.value.loadGraphId(res.data.id);
+        graphCanvasRef.value.loadGraphId(res.data.id, res.data.directed === true);
         resetResults();
     } catch (e) {
         algoError.value = 'Failed to load: ' + (e.response?.data || 'File not found');

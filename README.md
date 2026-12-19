@@ -123,7 +123,7 @@ A --1-- B --2-- C --1-- D        E (isolated)
 
 ```bash
 curl -X POST "localhost:8080/api/graphs?directed=false"
-# {"id":"a7ca4067-ed7a-4951-a68d-63cbdff47e2a"}
+# {"id":"a7ca4067-ed7a-4951-a68d-63cbdff47e2a","directed":false}
 
 curl -X POST localhost:8080/api/graphs/$ID/edges -H 'Content-Type: application/json' -d '[
   {"source":"A","target":"B","weight":1}, {"source":"B","target":"C","weight":2},
