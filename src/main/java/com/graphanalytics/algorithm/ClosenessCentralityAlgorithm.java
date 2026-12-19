@@ -25,6 +25,17 @@ import java.util.Map;
  */
 public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, Double>> {
 
+    private final Deadline deadline;
+
+    public ClosenessCentralityAlgorithm() {
+        this(Deadline.NONE);
+    }
+
+    /** Checks the deadline before each source node's search, in every parallel chunk. */
+    public ClosenessCentralityAlgorithm(Deadline deadline) {
+        this.deadline = deadline;
+    }
+
     @Override
     public Map<String, Double> execute(AdjacencyListGraph graph) {
         GraphSnapshot g = graph.snapshot();
@@ -46,6 +57,7 @@ public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, 
             boolean[] settled = new boolean[n];
             MinHeap heap = new MinHeap(16);
             for (int source = SourceChunks.start(chunk, n); source < SourceChunks.end(chunk, n); source++) {
+                deadline.check();
                 scores[source] = score(shortestPathsFrom(g, source, dist, settled, heap), n);
             }
             return chunk;

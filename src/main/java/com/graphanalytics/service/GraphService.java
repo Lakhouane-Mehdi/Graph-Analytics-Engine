@@ -32,20 +32,33 @@ public class GraphService {
     private final int maxGraphs;
     private final long idleTtlMillis;
     private final LongSupplier clock;
+    /** How long PageRank, Louvain, closeness and betweenness may run; zero means no limit. */
+    private final Duration timeLimit;
 
     @Autowired
     public GraphService(@Value("${app.graphs.max-count:100}") int maxGraphs,
-                        @Value("${app.graphs.idle-ttl-minutes:60}") long idleTtlMinutes) {
-        this(maxGraphs, Duration.ofMinutes(idleTtlMinutes).toMillis(), System::currentTimeMillis);
+                        @Value("${app.graphs.idle-ttl-minutes:60}") long idleTtlMinutes,
+                        @Value("${app.algorithms.time-limit:30s}") Duration timeLimit) {
+        this(maxGraphs, Duration.ofMinutes(idleTtlMinutes).toMillis(), System::currentTimeMillis, timeLimit);
     }
 
     GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock) {
+        this(maxGraphs, idleTtlMillis, clock, Duration.ZERO);
+    }
+
+    GraphService(int maxGraphs, long idleTtlMillis, LongSupplier clock, Duration timeLimit) {
         if (maxGraphs < 1) {
             throw new IllegalArgumentException("app.graphs.max-count must be at least 1.");
         }
         this.maxGraphs = maxGraphs;
         this.idleTtlMillis = idleTtlMillis;
         this.clock = clock;
+        this.timeLimit = timeLimit;
+    }
+
+    /** Starts the clock for one algorithm run. */
+    private Deadline deadline() {
+        return Deadline.after(timeLimit);
     }
 
     public String createGraph(boolean isDirected) {
@@ -200,7 +213,8 @@ public class GraphService {
         PageRankAlgorithm algo = new PageRankAlgorithm(
                 dampingFactor != null ? dampingFactor : 0.85,
                 maxIterations != null ? maxIterations : 100,
-                1e-6);
+                1e-6,
+                deadline());
         return algo.execute(graph);
     }
 
@@ -224,7 +238,7 @@ public class GraphService {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         GraphValidator.validateNotEmpty(graph);
         GraphValidator.validateNoNegativeWeights(graph); // modularity needs non-negative weights
-        LouvainAlgorithm algo = new LouvainAlgorithm();
+        LouvainAlgorithm algo = new LouvainAlgorithm(1.0, 100, deadline());
         return algo.execute(graph);
     }
 
@@ -246,7 +260,7 @@ public class GraphService {
         AdjacencyListGraph graph = getGraphOrThrow(graphId);
         GraphValidator.validateNotEmpty(graph);
         GraphValidator.validateNoNegativeWeights(graph); // distances come from Dijkstra
-        ClosenessCentralityAlgorithm algo = new ClosenessCentralityAlgorithm();
+        ClosenessCentralityAlgorithm algo = new ClosenessCentralityAlgorithm(deadline());
         return algo.execute(graph);
     }
 
@@ -256,7 +270,7 @@ public class GraphService {
         if (isWeighted) {
             GraphValidator.validateNoNegativeWeights(graph);
         }
-        BetweennessCentralityAlgorithm algo = new BetweennessCentralityAlgorithm(isWeighted);
+        BetweennessCentralityAlgorithm algo = new BetweennessCentralityAlgorithm(isWeighted, deadline());
         return algo.execute(graph);
     }
 

@@ -21,9 +21,16 @@ public class BetweennessCentralityAlgorithm implements GraphAlgorithm<Map<String
 
     private static final double EPSILON = 1e-10;
     private final boolean isWeighted;
+    private final Deadline deadline;
 
     public BetweennessCentralityAlgorithm(boolean isWeighted) {
+        this(isWeighted, Deadline.NONE);
+    }
+
+    /** Checks the deadline before each source node's search, in every parallel chunk. */
+    public BetweennessCentralityAlgorithm(boolean isWeighted, Deadline deadline) {
         this.isWeighted = isWeighted;
+        this.deadline = deadline;
     }
 
     @Override
@@ -35,6 +42,7 @@ public class BetweennessCentralityAlgorithm implements GraphAlgorithm<Map<String
         List<double[]> partials = SourceChunks.map(n, chunk -> {
             Scratch s = new Scratch(g);
             for (int source = SourceChunks.start(chunk, n); source < SourceChunks.end(chunk, n); source++) {
+                deadline.check();
                 accumulate(g, source, s);
             }
             return s.centrality;

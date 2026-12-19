@@ -1,5 +1,7 @@
 package com.graphanalytics.controller;
 
+import com.graphanalytics.algorithm.AlgorithmTimeoutException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -10,6 +12,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<String> handleIllegalArgument(IllegalArgumentException e) {
         return ResponseEntity.badRequest().body(e.getMessage());
+    }
+
+    /**
+     * 422: the request is valid but too big to finish within app.algorithms.time-limit,
+     * so sending it again unchanged won't help.
+     */
+    @ExceptionHandler(AlgorithmTimeoutException.class)
+    public ResponseEntity<String> handleTimeout(AlgorithmTimeoutException e) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(e.getMessage());
     }
 
     @ExceptionHandler(IllegalStateException.class)

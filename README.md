@@ -183,7 +183,12 @@ curl -X POST localhost:8080/api/graphs/$ID/algorithms/centrality/closeness
 
 Graphs live in memory. Ones idle for 60 minutes are dropped when a new graph
 is created, and at most 100 are kept (`app.graphs.idle-ttl-minutes`,
-`app.graphs.max-count`). Bad input returns `400` with a plain-text message,
+`app.graphs.max-count`). PageRank, Louvain, closeness and betweenness stop
+after 30 seconds and return `422` with a message (`app.algorithms.time-limit`,
+e.g. `5s`; `0` turns it off); they check the clock between source nodes and
+iterations, so even a parallel run stops within milliseconds of the limit.
+Shortest paths and traversals are single passes and have no limit.
+Bad input returns `400` with a plain-text message,
 for example `Graph not found: nope`.
 
 ## License

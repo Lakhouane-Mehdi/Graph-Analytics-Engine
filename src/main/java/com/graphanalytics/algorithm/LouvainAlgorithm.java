@@ -42,14 +42,21 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
 
     private final double resolution;
     private final int maxIterations;
+    private final Deadline deadline;
 
     /**
      * @param resolution    γ in the modularity formula; above 1 favours smaller communities
      * @param maxIterations most local-moving passes over all nodes per level
      */
     public LouvainAlgorithm(double resolution, int maxIterations) {
+        this(resolution, maxIterations, Deadline.NONE);
+    }
+
+    /** Checks the deadline every 1024 nodes during local moving. */
+    public LouvainAlgorithm(double resolution, int maxIterations, Deadline deadline) {
         this.resolution = resolution;
         this.maxIterations = maxIterations;
+        this.deadline = deadline;
     }
 
     public LouvainAlgorithm() {
@@ -158,6 +165,9 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
             boolean improvement = false;
 
             for (int node = 0; node < n; node++) {
+                if ((node & 1023) == 0) {
+                    deadline.check();
+                }
                 int current = community[node];
                 double out = g.kOut[node];
                 double in = g.kIn[node];

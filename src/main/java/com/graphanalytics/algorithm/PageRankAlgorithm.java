@@ -15,11 +15,18 @@ public class PageRankAlgorithm implements GraphAlgorithm<Map<String, Double>> {
     private final double dampingFactor;
     private final int maxIterations;
     private final double tolerance;
+    private final Deadline deadline;
 
     public PageRankAlgorithm(double dampingFactor, int maxIterations, double tolerance) {
+        this(dampingFactor, maxIterations, tolerance, Deadline.NONE);
+    }
+
+    /** Checks the deadline once per iteration. */
+    public PageRankAlgorithm(double dampingFactor, int maxIterations, double tolerance, Deadline deadline) {
         this.dampingFactor = dampingFactor;
         this.maxIterations = maxIterations;
         this.tolerance = tolerance;
+        this.deadline = deadline;
     }
 
     public PageRankAlgorithm() {
@@ -40,6 +47,7 @@ public class PageRankAlgorithm implements GraphAlgorithm<Map<String, Double>> {
         java.util.Arrays.fill(rank, 1.0 / n);
 
         for (int iteration = 0; iteration < maxIterations; iteration++) {
+            deadline.check();
             double danglingSum = 0.0;
             for (int v = 0; v < n; v++) {
                 if (g.outDegree(v) == 0) {
