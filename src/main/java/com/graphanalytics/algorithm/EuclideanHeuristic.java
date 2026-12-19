@@ -32,7 +32,11 @@ public class EuclideanHeuristic implements AStarHeuristic {
      * consistent. If any node lacks coordinates the scale is 0 and A* behaves like Dijkstra.
      */
     public static EuclideanHeuristic admissibleFor(AdjacencyListGraph graph) {
-        GraphSnapshot g = graph.snapshot();
+        return admissibleFor(graph.snapshot());
+    }
+
+    /** Same, for a snapshot the caller already has (A* then runs on that same snapshot). */
+    public static EuclideanHeuristic admissibleFor(GraphSnapshot g) {
         double[] x = new double[g.n];
         double[] y = new double[g.n];
         for (int v = 0; v < g.n; v++) {
@@ -64,18 +68,12 @@ public class EuclideanHeuristic implements AStarHeuristic {
     }
 
     @Override
-    public double calculate(AdjacencyListGraph graph, String nodeId, String targetId) {
+    public double calculate(GraphSnapshot graph, int node, int target) {
         if (scale == 0.0) {
             return 0.0;
         }
-        var nodeOpt = graph.getNode(nodeId);
-        var targetOpt = graph.getNode(targetId);
-        if (nodeOpt.isEmpty() || targetOpt.isEmpty()) {
-            return 0.0;
-        }
-
-        double[] a = coordinates(nodeOpt.get());
-        double[] b = coordinates(targetOpt.get());
+        double[] a = coordinates(graph.nodes[node]);
+        double[] b = coordinates(graph.nodes[target]);
         if (a == null || b == null) {
             return 0.0;
         }

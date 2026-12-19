@@ -1,6 +1,9 @@
 package com.graphanalytics.controller;
 
-import com.graphanalytics.algorithm.AlgorithmResultWrapper;
+import com.graphanalytics.api.AlgorithmResultWrapper;
+import com.graphanalytics.api.EdgeDto;
+import com.graphanalytics.api.GraphCreatedResponse;
+import com.graphanalytics.api.NodeDto;
 import com.graphanalytics.algorithm.PathResult;
 import com.graphanalytics.domain.Edge;
 import com.graphanalytics.domain.Node;
@@ -10,7 +13,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import lombok.Data;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -74,7 +76,7 @@ public class GraphController {
     @ApiResponse(responseCode = "200", description = "Edges added successfully")
     @Tag(name = "Graph Management")
     @PostMapping("/{id}/edges")
-    public ResponseEntity<Void> addEdges(@PathVariable String id, @RequestBody List<GraphService.EdgeDto> edges) {
+    public ResponseEntity<Void> addEdges(@PathVariable String id, @RequestBody List<EdgeDto> edges) {
         if (edges.size() > 100000) {
             throw new IllegalArgumentException("At most 100000 edges per request.");
         }
@@ -88,7 +90,7 @@ public class GraphController {
     @ApiResponse(responseCode = "200", description = "Nodes added or updated")
     @Tag(name = "Graph Management")
     @PostMapping("/{id}/nodes")
-    public ResponseEntity<Void> upsertNodes(@PathVariable String id, @RequestBody List<GraphService.NodeDto> nodes) {
+    public ResponseEntity<Void> upsertNodes(@PathVariable String id, @RequestBody List<NodeDto> nodes) {
         if (nodes.size() > 10000) {
             throw new IllegalArgumentException("At most 10000 nodes per request.");
         }
@@ -240,11 +242,5 @@ public class GraphController {
             log.error("Loading graph from {} failed", filename, e);
             return ResponseEntity.internalServerError().body("Could not read the file on the server.");
         }
-    }
-
-    @Data
-    public static class GraphCreatedResponse {
-        private final String id;
-        private final boolean directed;
     }
 }

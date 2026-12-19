@@ -2,6 +2,9 @@ package com.graphanalytics.service;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import com.graphanalytics.api.EdgeDto;
+import com.graphanalytics.api.GraphFileDto;
+import com.graphanalytics.api.NodeDto;
 import com.graphanalytics.domain.AdjacencyListGraph;
 import com.graphanalytics.domain.Node;
 import org.springframework.stereotype.Service;
@@ -13,7 +16,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 @Service
 public class GraphStorageService {
@@ -57,7 +59,7 @@ public class GraphStorageService {
         Path filePath = resolveAndValidateFilename(filename);
         Files.createDirectories(STORAGE_DIR);
 
-        GraphExportDto dto = new GraphExportDto();
+        GraphFileDto dto = new GraphFileDto();
         dto.setDirected(graph.isDirected());
 
         List<NodeDto> nodes = new ArrayList<>();
@@ -70,9 +72,9 @@ public class GraphStorageService {
         dto.setNodes(nodes);
 
         // Each undirected edge once: loading adds both directions again.
-        List<GraphService.EdgeDto> edges = new ArrayList<>();
+        List<EdgeDto> edges = new ArrayList<>();
         graph.forEachEdge((source, target, weight) -> {
-            GraphService.EdgeDto eDto = new GraphService.EdgeDto();
+            EdgeDto eDto = new EdgeDto();
             eDto.setSource(source.getId());
             eDto.setTarget(target.getId());
             eDto.setWeight(weight);
@@ -92,9 +94,9 @@ public class GraphStorageService {
         }
 
         byte[] json = Files.readAllBytes(filePath); // a disk error is an IOException (500)
-        GraphExportDto dto;
+        GraphFileDto dto;
         try {
-            dto = objectMapper.readValue(json, GraphExportDto.class);
+            dto = objectMapper.readValue(json, GraphFileDto.class);
         } catch (JacksonException e) {                // bad content is the caller's problem (400)
             throw new IllegalArgumentException("Not a valid graph file: " + filename);
         }
@@ -111,7 +113,7 @@ public class GraphStorageService {
             }
         }
         if (dto.getEdges() != null) {
-            for (GraphService.EdgeDto e : dto.getEdges()) {
+            for (EdgeDto e : dto.getEdges()) {
                 ids.add(e.getSource());
                 ids.add(e.getTarget());
             }
@@ -138,56 +140,5 @@ public class GraphStorageService {
         }
 
         return newGraphId;
-    }
-
-    public static class GraphExportDto {
-        private boolean directed;
-        private List<NodeDto> nodes;
-        private List<GraphService.EdgeDto> edges;
-
-        public boolean isDirected() {
-            return directed;
-        }
-
-        public void setDirected(boolean directed) {
-            this.directed = directed;
-        }
-
-        public List<NodeDto> getNodes() {
-            return nodes;
-        }
-
-        public void setNodes(List<NodeDto> nodes) {
-            this.nodes = nodes;
-        }
-
-        public List<GraphService.EdgeDto> getEdges() {
-            return edges;
-        }
-
-        public void setEdges(List<GraphService.EdgeDto> edges) {
-            this.edges = edges;
-        }
-    }
-
-    public static class NodeDto {
-        private String id;
-        private Map<String, Object> properties;
-
-        public String getId() {
-            return id;
-        }
-
-        public void setId(String id) {
-            this.id = id;
-        }
-
-        public Map<String, Object> getProperties() {
-            return properties;
-        }
-
-        public void setProperties(Map<String, Object> properties) {
-            this.properties = properties;
-        }
     }
 }

@@ -1,6 +1,5 @@
 package com.graphanalytics.algorithm;
 
-import com.graphanalytics.domain.AdjacencyListGraph;
 import com.graphanalytics.domain.GraphSnapshot;
 
 import java.util.Arrays;
@@ -34,8 +33,7 @@ public class BetweennessCentralityAlgorithm implements GraphAlgorithm<Map<String
     }
 
     @Override
-    public Map<String, Double> execute(AdjacencyListGraph graph) {
-        GraphSnapshot g = graph.snapshot();
+    public Map<String, Double> execute(GraphSnapshot g) {
         int n = g.n;
         double[] centrality = new double[n];
 

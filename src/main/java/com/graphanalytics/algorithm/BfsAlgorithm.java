@@ -1,6 +1,5 @@
 package com.graphanalytics.algorithm;
 
-import com.graphanalytics.domain.AdjacencyListGraph;
 import com.graphanalytics.domain.GraphSnapshot;
 
 import java.util.ArrayList;
@@ -16,8 +15,7 @@ public class BfsAlgorithm implements GraphAlgorithm<List<String>> {
     }
 
     @Override
-    public List<String> execute(AdjacencyListGraph graph) {
-        GraphSnapshot g = graph.snapshot();
+    public List<String> execute(GraphSnapshot g) {
         int source = g.indexOf(sourceId);
         List<String> result = new ArrayList<>();
         if (source < 0) {

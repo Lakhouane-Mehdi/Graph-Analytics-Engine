@@ -1,24 +1,24 @@
 package com.graphanalytics.service;
 
-import com.graphanalytics.domain.AdjacencyListGraph;
+import com.graphanalytics.domain.GraphSnapshot;
 
-public class GraphValidator {
+/** Checks run on the same snapshot the algorithm then runs on, so no edit can slip in between. */
+public final class GraphValidator {
 
-    public static void validateNoNegativeWeights(AdjacencyListGraph graph) {
-        // Walks the edges in place: a snapshot here would copy the whole graph just to read weights.
-        boolean[] negative = {false};
-        graph.forEachEdge((source, target, weight) -> {
-            negative[0] = weight < 0;
-            return !negative[0];
-        });
-        if (negative[0]) {
-            throw new IllegalArgumentException(
-                    "Graph contains negative edge weights, which is not supported by this algorithm.");
+    private GraphValidator() {
+    }
+
+    public static void validateNoNegativeWeights(GraphSnapshot graph) {
+        for (double weight : graph.outWeight) {
+            if (weight < 0) {
+                throw new IllegalArgumentException(
+                        "Graph contains negative edge weights, which is not supported by this algorithm.");
+            }
         }
     }
 
-    public static void validateNotEmpty(AdjacencyListGraph graph) {
-        if (graph.getNodeCount() == 0) {
+    public static void validateNotEmpty(GraphSnapshot graph) {
+        if (graph.n == 0) {
             throw new IllegalArgumentException("Graph is empty.");
         }
     }

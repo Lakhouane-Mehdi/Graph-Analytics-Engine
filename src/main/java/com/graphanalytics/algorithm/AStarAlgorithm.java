@@ -1,6 +1,5 @@
 package com.graphanalytics.algorithm;
 
-import com.graphanalytics.domain.AdjacencyListGraph;
 import com.graphanalytics.domain.GraphSnapshot;
 
 import java.util.Arrays;
@@ -19,8 +18,7 @@ public class AStarAlgorithm implements GraphAlgorithm<PathResult> {
     }
 
     @Override
-    public PathResult execute(AdjacencyListGraph graph) {
-        GraphSnapshot g = graph.snapshot();
+    public PathResult execute(GraphSnapshot g) {
         int source = g.indexOf(sourceId);
         int target = g.indexOf(targetId);
         if (source < 0 || target < 0) {
@@ -37,7 +35,7 @@ public class AStarAlgorithm implements GraphAlgorithm<PathResult> {
 
         MinHeap open = new MinHeap(g.n);
         gScore[source] = 0.0;
-        open.push(estimate(graph, g, estimate, source), source);
+        open.push(estimate(g, estimate, source, target), source);
 
         while (!open.isEmpty()) {
             int v = open.pop();
@@ -54,16 +52,16 @@ public class AStarAlgorithm implements GraphAlgorithm<PathResult> {
                 if (tentative < gScore[w]) {
                     previous[w] = v;
                     gScore[w] = tentative;
-                    open.push(tentative + estimate(graph, g, estimate, w), w);
+                    open.push(tentative + estimate(g, estimate, w, target), w);
                 }
             }
         }
         return PathSupport.unreachable();
     }
 
-    private double estimate(AdjacencyListGraph graph, GraphSnapshot g, double[] cache, int node) {
+    private double estimate(GraphSnapshot g, double[] cache, int node, int target) {
         if (Double.isNaN(cache[node])) {
-            cache[node] = heuristic.calculate(graph, g.ids[node], targetId);
+            cache[node] = heuristic.calculate(g, node, target);
         }
         return cache[node];
     }

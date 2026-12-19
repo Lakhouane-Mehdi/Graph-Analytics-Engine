@@ -64,8 +64,7 @@ public class LouvainAlgorithm implements GraphAlgorithm<Map<String, String>> {
     }
 
     @Override
-    public Map<String, String> execute(AdjacencyListGraph graph) {
-        GraphSnapshot snapshot = graph.snapshot();
+    public Map<String, String> execute(GraphSnapshot snapshot) {
         List<String> ids = new ArrayList<>(Arrays.asList(snapshot.ids));
         Collections.sort(ids);
 

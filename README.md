@@ -45,6 +45,8 @@ ways, so their outgoing lists already serve as incoming ones.
 Algorithms don't read the live graph. Each run takes a snapshot in compressed
 sparse rows (one copy under a read lock), then works on node indexes and
 plain arrays, so it sees one consistent graph while the API keeps changing it.
+The service takes that snapshot once per request, checks it (not empty, no
+negative weights where they matter) and runs the algorithm on the same copy.
 
 Nodes and edges can be added or removed at runtime.
 

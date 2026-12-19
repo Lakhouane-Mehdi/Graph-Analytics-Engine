@@ -116,8 +116,9 @@ class AlgorithmTests {
         assertEquals(2.0, result.getTotalCost(), 0.001);
         assertIterableEquals(List.of("A", "B", "C"), result.getPathNodeIds());
         // The estimate from every node must not exceed its true remaining cost
-        assertTrue(heuristic.calculate(graph, "A", "C") <= 2.0 + 1e-9);
-        assertTrue(heuristic.calculate(graph, "B", "C") <= 1.0 + 1e-9);
+        var g = graph.snapshot();
+        assertTrue(heuristic.calculate(g, g.indexOf("A"), g.indexOf("C")) <= 2.0 + 1e-9);
+        assertTrue(heuristic.calculate(g, g.indexOf("B"), g.indexOf("C")) <= 1.0 + 1e-9);
     }
 
     @Test
@@ -133,7 +134,8 @@ class AlgorithmTests {
         EuclideanHeuristic heuristic = EuclideanHeuristic.admissibleFor(graph);
 
         assertEquals(0.1, heuristic.getScale(), 1e-9);
-        assertEquals(5.0, heuristic.calculate(graph, "A", "B"), 1e-9);
+        var g = graph.snapshot();
+        assertEquals(5.0, heuristic.calculate(g, g.indexOf("A"), g.indexOf("B")), 1e-9);
     }
 
     @Test

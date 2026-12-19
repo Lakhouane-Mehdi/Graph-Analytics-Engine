@@ -1,7 +1,10 @@
 package com.graphanalytics.service;
 
 import com.graphanalytics.algorithm.*;
+import com.graphanalytics.api.EdgeDto;
+import com.graphanalytics.api.NodeDto;
 import com.graphanalytics.domain.AdjacencyListGraph;
+import com.graphanalytics.domain.GraphSnapshot;
 import com.graphanalytics.domain.Node;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -253,65 +256,57 @@ public class GraphService {
         return graph;
     }
 
+    /** One frozen copy per request: it is checked and then run on, with nothing in between. */
+    private GraphSnapshot snapshotOf(String graphId) {
+        GraphSnapshot g = getGraphOrThrow(graphId).snapshot();
+        GraphValidator.validateNotEmpty(g);
+        return g;
+    }
+
+    /** Same, for algorithms that need non-negative weights (Dijkstra distances, modularity). */
+    private GraphSnapshot nonNegativeSnapshotOf(String graphId) {
+        GraphSnapshot g = snapshotOf(graphId);
+        GraphValidator.validateNoNegativeWeights(g);
+        return g;
+    }
+
     public Map<String, Double> runPageRank(String graphId, Double dampingFactor, Integer maxIterations) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        GraphValidator.validateNotEmpty(graph);
+        GraphSnapshot g = snapshotOf(graphId);
         double damping = dampingFactor != null ? dampingFactor : 0.85;
         int iterations = maxIterations != null ? maxIterations : 100;
-        return gate.run(deadline -> new PageRankAlgorithm(damping, iterations, 1e-6, deadline).execute(graph));
+        return gate.run(deadline -> new PageRankAlgorithm(damping, iterations, 1e-6, deadline).execute(g));
     }
 
     public PathResult runDijkstra(String graphId, String sourceId, String targetId) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        GraphValidator.validateNotEmpty(graph);
-        GraphValidator.validateNoNegativeWeights(graph);
-        DijkstraAlgorithm algo = new DijkstraAlgorithm(sourceId, targetId);
-        return algo.execute(graph);
+        return new DijkstraAlgorithm(sourceId, targetId).execute(nonNegativeSnapshotOf(graphId));
     }
 
     public PathResult runAStar(String graphId, String sourceId, String targetId) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        GraphValidator.validateNotEmpty(graph);
-        GraphValidator.validateNoNegativeWeights(graph);
-        AStarAlgorithm algo = new AStarAlgorithm(sourceId, targetId, EuclideanHeuristic.admissibleFor(graph));
-        return algo.execute(graph);
+        GraphSnapshot g = nonNegativeSnapshotOf(graphId);
+        return new AStarAlgorithm(sourceId, targetId, EuclideanHeuristic.admissibleFor(g)).execute(g);
     }
 
     public Map<String, String> runLouvain(String graphId) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        GraphValidator.validateNotEmpty(graph);
-        GraphValidator.validateNoNegativeWeights(graph); // modularity needs non-negative weights
-        return gate.run(deadline -> new LouvainAlgorithm(1.0, 100, deadline).execute(graph));
+        GraphSnapshot g = nonNegativeSnapshotOf(graphId);
+        return gate.run(deadline -> new LouvainAlgorithm(1.0, 100, deadline).execute(g));
     }
 
-    public java.util.List<String> runBfs(String graphId, String sourceId) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        GraphValidator.validateNotEmpty(graph);
-        BfsAlgorithm algo = new BfsAlgorithm(sourceId);
-        return algo.execute(graph);
+    public List<String> runBfs(String graphId, String sourceId) {
+        return new BfsAlgorithm(sourceId).execute(snapshotOf(graphId));
     }
 
-    public java.util.List<String> runDfs(String graphId, String sourceId) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        GraphValidator.validateNotEmpty(graph);
-        DfsAlgorithm algo = new DfsAlgorithm(sourceId);
-        return algo.execute(graph);
+    public List<String> runDfs(String graphId, String sourceId) {
+        return new DfsAlgorithm(sourceId).execute(snapshotOf(graphId));
     }
 
     public Map<String, Double> runClosenessCentrality(String graphId) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        GraphValidator.validateNotEmpty(graph);
-        GraphValidator.validateNoNegativeWeights(graph); // distances come from Dijkstra
-        return gate.run(deadline -> new ClosenessCentralityAlgorithm(deadline).execute(graph));
+        GraphSnapshot g = nonNegativeSnapshotOf(graphId);
+        return gate.run(deadline -> new ClosenessCentralityAlgorithm(deadline).execute(g));
     }
 
     public Map<String, Double> runBetweennessCentrality(String graphId, boolean isWeighted) {
-        AdjacencyListGraph graph = getGraphOrThrow(graphId);
-        GraphValidator.validateNotEmpty(graph);
-        if (isWeighted) {
-            GraphValidator.validateNoNegativeWeights(graph);
-        }
-        return gate.run(deadline -> new BetweennessCentralityAlgorithm(isWeighted, deadline).execute(graph));
+        GraphSnapshot g = isWeighted ? nonNegativeSnapshotOf(graphId) : snapshotOf(graphId);
+        return gate.run(deadline -> new BetweennessCentralityAlgorithm(isWeighted, deadline).execute(g));
     }
 
     public List<Node> getNodesPaginated(String graphId, int page, int size) {
@@ -336,56 +331,5 @@ public class GraphService {
             return result.size() < size;
         });
         return result;
-    }
-
-    public static class NodeDto {
-        private String id;
-        private Map<String, Object> properties;
-
-        public String getId() {
-            return id;
-        }
-
-        public void setId(String id) {
-            this.id = id;
-        }
-
-        public Map<String, Object> getProperties() {
-            return properties;
-        }
-
-        public void setProperties(Map<String, Object> properties) {
-            this.properties = properties;
-        }
-    }
-
-    public static class EdgeDto {
-        private String source;
-        private String target;
-        private double weight = 1.0;
-
-        public String getSource() {
-            return source;
-        }
-
-        public void setSource(String source) {
-            this.source = source;
-        }
-
-        public String getTarget() {
-            return target;
-        }
-
-        public void setTarget(String target) {
-            this.target = target;
-        }
-
-        public double getWeight() {
-            return weight;
-        }
-
-        public void setWeight(double weight) {
-            this.weight = weight;
-        }
     }
 }

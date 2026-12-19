@@ -1,8 +1,9 @@
 package com.graphanalytics.controller;
 
+import com.graphanalytics.api.EdgeDto;
+import com.graphanalytics.api.NodeDto;
+
 import tools.jackson.databind.ObjectMapper;
-import com.graphanalytics.service.GraphService.EdgeDto;
-import com.graphanalytics.service.GraphService.NodeDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;

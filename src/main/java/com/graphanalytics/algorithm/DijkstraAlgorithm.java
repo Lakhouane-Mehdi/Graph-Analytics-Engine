@@ -1,6 +1,5 @@
 package com.graphanalytics.algorithm;
 
-import com.graphanalytics.domain.AdjacencyListGraph;
 import com.graphanalytics.domain.GraphSnapshot;
 
 import java.util.Arrays;
@@ -17,8 +16,7 @@ public class DijkstraAlgorithm implements GraphAlgorithm<PathResult> {
     }
 
     @Override
-    public PathResult execute(AdjacencyListGraph graph) {
-        GraphSnapshot g = graph.snapshot();
+    public PathResult execute(GraphSnapshot g) {
         int source = g.indexOf(sourceId);
         int target = g.indexOf(targetId);
         if (source < 0 || target < 0) {

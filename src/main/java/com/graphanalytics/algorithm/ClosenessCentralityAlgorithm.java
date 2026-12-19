@@ -1,6 +1,5 @@
 package com.graphanalytics.algorithm;
 
-import com.graphanalytics.domain.AdjacencyListGraph;
 import com.graphanalytics.domain.GraphSnapshot;
 
 import java.util.Arrays;
@@ -37,8 +36,7 @@ public class ClosenessCentralityAlgorithm implements GraphAlgorithm<Map<String, 
     }
 
     @Override
-    public Map<String, Double> execute(AdjacencyListGraph graph) {
-        GraphSnapshot g = graph.snapshot();
+    public Map<String, Double> execute(GraphSnapshot g) {
         Map<String, Double> centralityScores = new HashMap<>();
         int n = g.n;
 

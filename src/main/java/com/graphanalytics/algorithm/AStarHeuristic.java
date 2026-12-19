@@ -1,7 +1,8 @@
 package com.graphanalytics.algorithm;
 
-import com.graphanalytics.domain.AdjacencyListGraph;
+import com.graphanalytics.domain.GraphSnapshot;
 
+/** Estimate of the remaining cost from {@code node} to {@code target}, both snapshot indexes. */
 public interface AStarHeuristic {
-    double calculate(AdjacencyListGraph graph, String sourceId, String targetId);
+    double calculate(GraphSnapshot graph, int node, int target);
 }
