@@ -94,6 +94,43 @@ describe('GraphCanvas', () => {
         wrapper.unmount();
     });
 
+    it('draws an edge only after the backend accepts it', async () => {
+        const wrapper = mount(GraphCanvas);
+        await flushPromises();
+        serverNodes = [
+            { id: 'A', properties: { x: 100, y: 100 } },
+            { id: 'C', properties: { x: 400, y: 100 } }
+        ];
+        await wrapper.vm.loadGraphId('g2');
+        await flushPromises();
+        const before = wrapper.emitted('graph-updated').length;
+
+        axios.post.mockRejectedValue({ response: { data: 'Graph not found: g2' } });
+        const canvas = wrapper.find('canvas');
+        canvas.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+        // jsdom has no size, so the camera stays at zoom 1 with no offset: screen = world
+        const click = async (x, y) => {
+            await canvas.trigger('mousedown', { button: 0, clientX: x, clientY: y });
+            await canvas.trigger('mouseup', { button: 0, clientX: x, clientY: y });
+        };
+        await click(100, 100);
+        await click(400, 100);
+        await flushPromises();
+
+        expect(axios.post.mock.calls.some(([url]) => url.endsWith('/g2/edges'))).toBe(true);
+        const updates = wrapper.emitted('graph-updated').slice(before);
+        expect(updates.every(([, meta]) => meta.edgeCount === 1)).toBe(true); // only the A-B edge from the server
+        expect(wrapper.emitted('edit-failed').at(-1)[0]).toContain('Graph not found');
+
+        // Once the backend accepts it, the edge is drawn
+        axios.post.mockResolvedValue({ data: {} });
+        await click(100, 100);
+        await click(400, 100);
+        await flushPromises();
+        expect(wrapper.emitted('graph-updated').at(-1)[1].edgeCount).toBe(2);
+        wrapper.unmount();
+    });
+
     it('creates a node on the backend when the canvas is clicked', async () => {
         const wrapper = mount(GraphCanvas);
         await flushPromises();

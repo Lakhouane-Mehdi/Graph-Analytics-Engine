@@ -215,7 +215,7 @@ const routeRows = computed(() => {
 
 // ---------- Persistence ----------
 
-const apiBase = import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/graphs';
+const apiBase = import.meta.env.VITE_API_BASE || '/api/graphs'; // same origin: Vite proxies it in dev, Spring serves the page in Docker
 
 const handleSave = async () => {
     if (!graphCanvasRef.value?.graphId) return;
@@ -387,6 +387,7 @@ const handleLoad = async () => {
           @graph-updated="onGraphUpdated"
           @algorithm-complete="onAlgorithmComplete"
           @loading="onLoading"
+          @edit-failed="message => (algoError = message)"
         />
       </main>
 

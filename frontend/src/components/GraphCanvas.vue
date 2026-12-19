@@ -9,7 +9,7 @@ const props = defineProps({
     showTarget: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['graph-updated', 'algorithm-complete', 'loading']);
+const emit = defineEmits(['graph-updated', 'algorithm-complete', 'loading', 'edit-failed']);
 
 const canvas = ref(null);
 const ctx = ref(null);
@@ -31,7 +31,7 @@ const view = ref({ kind: 'none' });
 const needsRedraw = ref(true);
 let animationFrameId = null;
 
-const apiBase = import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/graphs';
+const apiBase = import.meta.env.VITE_API_BASE || '/api/graphs'; // same origin: Vite proxies it in dev, Spring serves the page in Docker
 const graphId = ref(null);
 const isDirected = ref(false);
 
@@ -463,30 +463,40 @@ const handleContextMenu = (e) => {
 
 // ---------- Graph editing ----------
 
+// Edges being saved, so a quick second click can't send the same one twice
+const pendingEdges = new Set();
+
 const createEdge = async (sourceId, targetId) => {
+    const key = isDirected.value ? directedKey(sourceId, targetId) : edgeKey(sourceId, targetId);
     const duplicate = isDirected.value
         ? edges.value.find(e => e.source === sourceId && e.target === targetId)
-        : edges.value.find(e => edgeKey(e.source, e.target) === edgeKey(sourceId, targetId));
-    if (duplicate) return;
+        : edges.value.find(e => edgeKey(e.source, e.target) === key);
+    if (duplicate || pendingEdges.has(key) || !graphId.value) return;
 
     const source = nodes.value.find(n => n.id === sourceId);
     const target = nodes.value.find(n => n.id === targetId);
     if (!source || !target) return;
 
+    // Draw it only once the backend has it, so the canvas never shows an edge algorithms don't see
     const distance = Math.hypot(source.x - target.x, source.y - target.y) / 10;
+    const forGraph = graphId.value;
+    pendingEdges.add(key);
+    try {
+        await axios.post(`${apiBase}/${forGraph}/edges`, [{ source: sourceId, target: targetId, weight: distance }]);
+    } catch (e) {
+        console.error("Failed to add edge", e);
+        emit('edit-failed', 'Could not add the edge: ' + (e.response?.data || 'backend unreachable'));
+        return;
+    } finally {
+        pendingEdges.delete(key);
+    }
+    if (graphId.value !== forGraph) return; // another graph was loaded meanwhile
+
     edges.value.push({ source: sourceId, target: targetId, weight: distance });
     recordWeight(sourceId, targetId, distance);
     if (!isDirected.value) recordWeight(targetId, sourceId, distance);
     clearResult();
     emitGraphUpdated();
-
-    if (graphId.value) {
-        await axios.post(`${apiBase}/${graphId.value}/edges`, [{
-            source: sourceId,
-            target: targetId,
-            weight: distance
-        }]);
-    }
 };
 
 // ---------- Algorithms ----------

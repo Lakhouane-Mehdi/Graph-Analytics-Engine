@@ -3,7 +3,7 @@ node_modules/
 .git
 *.md
 .vscode
-.env
+**/.env
 graph-data/
 frontend/dist/
 frontend/node_modules/
